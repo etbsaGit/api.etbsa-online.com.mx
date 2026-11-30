@@ -85,17 +85,58 @@ class OCGasolinaVehicleController extends ApiController
     }
 
     /**
+     * Aplica el ordenamiento de solicitudes.
+     * Cuando se filtra por solicitudes automáticas, prioriza hasta arriba las solicitudes
+     * pendientes que ya están vencidas o próximas a vencer según fecha_requerida (ASC).
+     */
+    private function applyDispersionOrdering($query, array $filters): void
+    {
+        $isAutomatica = isset($filters['is_automatica'])
+            && $filters['is_automatica'] !== ''
+            && $filters['is_automatica'] !== null
+            && filter_var($filters['is_automatica'], FILTER_VALIDATE_BOOLEAN);
+
+        if ($isAutomatica) {
+            $closedStatusIds = Estatus::where('tipo_estatus', 'servicio-unidad')
+                ->whereIn('nombre', ['Dispersada', 'No Autorizado'])
+                ->pluck('id')
+                ->map(fn($id) => (int) $id)
+                ->all();
+
+            if (!empty($closedStatusIds)) {
+                $idsList = implode(',', $closedStatusIds);
+                $query->orderByRaw("CASE WHEN estatus_id NOT IN ({$idsList}) AND fecha_requerida IS NOT NULL THEN 0 WHEN estatus_id NOT IN ({$idsList}) THEN 1 ELSE 2 END ASC")
+                    ->orderByRaw("CASE WHEN estatus_id NOT IN ({$idsList}) THEN fecha_requerida END ASC")
+                    ->orderBy('fecha_requerida', 'desc')
+                    ->orderBy('created_at', 'desc')
+                    ->orderBy('id', 'desc');
+                return;
+            }
+
+            $query->orderByRaw('CASE WHEN fecha_requerida IS NULL THEN 1 ELSE 0 END ASC')
+                ->orderBy('fecha_requerida', 'asc')
+                ->orderBy('created_at', 'desc')
+                ->orderBy('id', 'desc');
+            return;
+        }
+
+        $query->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc');
+    }
+
+    /**
      * Lista paginada de Dispersiones de Gasolina con sus relaciones y bitácora.
      */
     public function index(Request $request)
     {
         $filters = $request->all();
 
-        $ordenes = VehiclesDispersionGasolina::filter($filters)
-            ->with(self::DISPERSION_RELATIONS)
-            ->orderBy('created_at', 'desc')
-            ->orderBy('id', 'desc')
-            ->paginate(15);
+        $query = VehiclesDispersionGasolina::filter($filters)
+            ->with(self::DISPERSION_RELATIONS);
+
+        $this->applyDispersionOrdering($query, $filters);
+
+        $ordenes = $query->paginate(15);
 
         $this->optimizeDispersionEmpleados($ordenes->getCollection());
 
@@ -136,6 +177,7 @@ class OCGasolinaVehicleController extends ApiController
                     'por_dispersar' => 0,
                     'dispersado' => 0,
                     'no_autorizado' => 0,
+                    'automaticas' => 0,
                 ],
             ]);
         }
@@ -149,11 +191,12 @@ class OCGasolinaVehicleController extends ApiController
         unset($filters['vehicle_ids']);
         $filters['solicitado_por'] = $empleado->id;
 
-        $ordenes = VehiclesDispersionGasolina::filter($filters)
-            ->with(self::DISPERSION_RELATIONS)
-            ->orderBy('created_at', 'desc')
-            ->orderBy('id', 'desc')
-            ->paginate(15);
+        $query = VehiclesDispersionGasolina::filter($filters)
+            ->with(self::DISPERSION_RELATIONS);
+
+        $this->applyDispersionOrdering($query, $filters);
+
+        $ordenes = $query->paginate(15);
 
         $this->optimizeDispersionEmpleados($ordenes->getCollection());
 
@@ -254,7 +297,7 @@ class OCGasolinaVehicleController extends ApiController
                 try {
                     $this->mailSolicitudGasolina($dispersionId);
                     $this->mailNotificadosGasolina($dispersionId);
-                    // $this->sendPushNotificacionSolicitud($dispersionId);
+                    $this->sendPushNotificacionSolicitud($dispersionId);
                 } catch (\Throwable $e) {
                     \Log::error("Error enviando correo de gasolina para solicitud #{$dispersionId}: " . $e->getMessage());
                 }
@@ -774,11 +817,16 @@ class OCGasolinaVehicleController extends ApiController
             ->select('estatus_id', DB::raw('COUNT(*) as total'))
             ->pluck('total', 'estatus_id');
 
+        $automaticasCount = (clone $query)
+            ->where('is_automatica', true)
+            ->count();
+
         return [
             'solicitado' => (int) ($countsByStatus[$solicitado?->id] ?? 0),
             'por_dispersar' => (int) ($countsByStatus[$porDispersar?->id] ?? 0),
             'dispersado' => (int) ($countsByStatus[$dispersado?->id] ?? 0),
             'no_autorizado' => (int) ($countsByStatus[$noAutorizado?->id] ?? 0),
+            'automaticas' => (int) $automaticasCount,
             'solicitado_id' => $solicitado?->id,
             'por_dispersar_id' => $porDispersar?->id,
             'dispersado_id' => $dispersado?->id,
@@ -1165,11 +1213,12 @@ class OCGasolinaVehicleController extends ApiController
             }
         }
 
-        $ordenes = VehiclesDispersionGasolina::filter($filters)
-            ->with(self::DISPERSION_RELATIONS)
-            ->orderBy('created_at', 'desc')
-            ->orderBy('id', 'desc')
-            ->get();
+        $query = VehiclesDispersionGasolina::filter($filters)
+            ->with(self::DISPERSION_RELATIONS);
+
+        $this->applyDispersionOrdering($query, $filters);
+
+        $ordenes = $query->get();
 
         $this->optimizeDispersionEmpleados($ordenes);
 

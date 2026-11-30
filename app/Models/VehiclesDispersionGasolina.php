@@ -125,6 +125,10 @@ class VehiclesDispersionGasolina extends Model
             }
         }
 
+        if (isset($filters['is_automatica']) && $filters['is_automatica'] !== '' && $filters['is_automatica'] !== null) {
+            $query->where('is_automatica', filter_var($filters['is_automatica'], FILTER_VALIDATE_BOOLEAN));
+        }
+
         if (!empty($filters['fecha_desde'])) {
             $query->whereDate('created_at', '>=', $filters['fecha_desde']);
         }

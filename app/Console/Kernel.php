@@ -50,6 +50,14 @@ class Kernel extends ConsoleKernel
             ->timezone('America/Mexico_City')
             ->withoutOverlapping(60)
             ->onOneServer();
+
+        // Cierra cada domingo por la noche las solicitudes automáticas que no se atendieron en la semana (Dispersada en 0 Lts)
+        $schedule->command('gasolina:cerrar-dispersiones-automaticas')
+            ->sundays()
+            ->at('23:00')
+            ->timezone('America/Mexico_City')
+            ->withoutOverlapping(60)
+            ->onOneServer();
     }
 
     /**
