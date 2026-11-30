@@ -1127,7 +1127,7 @@ class OCGasolinaVehicleController extends ApiController
         $data = $request->validate([
             'items' => ['present', 'array'],
             'items.*.vehicle_id' => ['required', 'integer', 'distinct', 'exists:vehicles,id'],
-            'items.*.lts_cargar' => ['required', 'integer', 'min:1'],
+            'items.*.lts_cargar' => ['required', 'integer', 'min:0'],
         ], [
             'items.present' => 'La lista de unidades es obligatoria.',
             'items.array' => 'El formato de unidades es inválido.',
@@ -1136,7 +1136,7 @@ class OCGasolinaVehicleController extends ApiController
             'items.*.vehicle_id.exists' => 'Una de las unidades seleccionadas no existe.',
             'items.*.lts_cargar.required' => 'Debe indicar los litros a cargar para cada unidad.',
             'items.*.lts_cargar.integer' => 'Los litros a cargar deben ser un número entero.',
-            'items.*.lts_cargar.min' => 'Los litros a cargar deben ser al menos 1.',
+            'items.*.lts_cargar.min' => 'Los litros a cargar deben ser 0 o mayor.',
         ]);
 
         $items = collect($data['items']);
