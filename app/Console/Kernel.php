@@ -44,20 +44,20 @@ class Kernel extends ConsoleKernel
             ->onOneServer();
 
         // Genera solicitudes de dispersión de gasolina automáticas ya autorizadas cada lunes a las 8:00 AM
-        // $schedule->command('gasolina:generar-dispersiones-automaticas')
-        //     ->mondays()
-        //     ->at('08:00')
-        //     ->timezone('America/Mexico_City')
-        //     ->withoutOverlapping(60)
-        //     ->onOneServer();
+        $schedule->command('gasolina:generar-dispersiones-automaticas')
+            ->mondays()
+            ->at('08:00')
+            ->timezone('America/Mexico_City')
+            ->withoutOverlapping(60)
+            ->onOneServer();
 
         // Cierra cada domingo por la noche las solicitudes automáticas que no se atendieron en la semana (Dispersada en 0 Lts)
-        // $schedule->command('gasolina:cerrar-dispersiones-automaticas')
-        //     ->sundays()
-        //     ->at('23:00')
-        //     ->timezone('America/Mexico_City')
-        //     ->withoutOverlapping(60)
-        //     ->onOneServer();
+        $schedule->command('gasolina:cerrar-dispersiones-automaticas')
+            ->sundays()
+            ->at('23:00')
+            ->timezone('America/Mexico_City')
+            ->withoutOverlapping(60)
+            ->onOneServer();
 
         // Notificaciones por correo de Revisión Trimestral de Flotillas (día 1 de cada trimestre y recordatorio cada 3er día a las 9:00 AM)
         // $schedule->command('vehicles:send-checklist-notifications')

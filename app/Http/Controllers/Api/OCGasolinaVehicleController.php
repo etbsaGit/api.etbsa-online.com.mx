@@ -834,50 +834,50 @@ class OCGasolinaVehicleController extends ApiController
         ];
     }
 
+
+    // ----------------------------------- CORREOS Y NOTIFICACIONES ---------------------
+
     public function mailSolicitudGasolina(int $dispersionId)
     {
         $orden = VehiclesDispersionGasolina::findOrFail($dispersionId);
         $orden->load(self::DISPERSION_RELATIONS);
 
-        $dirAdmin = Empleado::whereHas('puesto', function ($q) {
-            $q->where('nombre', 'Director Administrativo');
-        })->whereHas('estatus', function ($q) {
-            $q->where('nombre', 'Activo');
-        })->first();
-        $coordCompras = Empleado::whereHas('puesto', function ($q) {
-            $q->where('nombre', 'Coordinador de compras');
-        })->whereHas('estatus', function ($q) {
-            $q->where('nombre', 'Activo');
-        })->first();
-        $solicitante = $orden->solicitante;
+        $puestosPrioridad = ['Director administrativo', 'Coordinador de compras'];
 
-        // $correoDir = optional($dirAdmin)->correo_institucional;
-        $correoDir = null;
-        // $correoCoord = optional($coordCompras)->correo_institucional;
-        $correoCoord = null;
-        $correoSolicitante = optional($solicitante)->correo_institucional;
+        $empleados = Empleado::with('puesto')
+            ->whereHas('puesto', fn($q) => $q->whereIn('nombre', $puestosPrioridad))
+            ->whereHas('estatus', fn($q) => $q->where('nombre', 'Activo'))
+            ->get();
 
-        if ($correoDir) {
-            $mail = Mail::to($correoDir);
-            $cc = collect([$correoSolicitante, $correoCoord])
-                ->filter()
-                ->reject(fn($email) => $email === $correoDir)
-                ->unique()
-                ->values()
-                ->all();
+        // Garantiza el orden: primero Director Administrativo, luego Coordinador de compras
+        $correosPuestos = collect($puestosPrioridad)
+            ->flatMap(
+                fn($puesto) => $empleados
+                    ->filter(fn($emp) => optional($emp->puesto)->nombre === $puesto)
+                    ->pluck('correo_institucional')
+            )
+            ->all();
+
+        $correoSolicitante = optional($orden->solicitante)->correo_institucional;
+
+        // Prioridad final: Director Admin (to) -> Coordinador de compras (cc) -> Solicitante (cc)
+        $destinatarios = collect(array_merge($correosPuestos, [$correoSolicitante]))
+            ->map(fn($correo) => trim((string) $correo))
+            ->filter(fn($correo) => filter_var($correo, FILTER_VALIDATE_EMAIL) !== false)
+            ->unique()
+            ->values();
+
+        if ($destinatarios->isNotEmpty()) {
+            $mail = Mail::to($destinatarios->first());
+            $cc = $destinatarios->slice(1)->all();
+
             if (!empty($cc)) {
                 $mail->cc($cc);
             }
+
             $mail->send(new SendGasSolicitud($orden));
-        } elseif ($correoSolicitante) {
-            $mail = Mail::to($correoSolicitante);
-            if ($correoCoord && $correoCoord !== $correoSolicitante) {
-                $mail->cc($correoCoord);
-            }
-            $mail->send(new SendGasSolicitud($orden));
-        } elseif ($correoCoord) {
-            Mail::to($correoCoord)->send(new SendGasSolicitud($orden));
         }
+
         return $this->respond(true, 'Solicitud de gasolina enviada correctamente.');
     }
 
@@ -911,49 +911,41 @@ class OCGasolinaVehicleController extends ApiController
         $orden = VehiclesDispersionGasolina::findOrFail($dispersionId);
         $orden->load(self::DISPERSION_RELATIONS);
 
-        $solicitante = $orden->solicitante;
-        $correoSolicitante = optional($solicitante)->correo_institucional;
+        $correoSolicitante = trim((string) optional($orden->solicitante)->correo_institucional);
 
         if (!$aut) {
-            if ($correoSolicitante) {
+            if (filter_var($correoSolicitante, FILTER_VALIDATE_EMAIL)) {
                 Mail::to($correoSolicitante)->send(new SendGasDispersada($orden));
             }
-        } else {
-            $dirAdmin = Empleado::whereHas('puesto', function ($q) {
-                $q->where('nombre', 'Director Administrativo');
-            })->whereHas('estatus', function ($q) {
-                $q->where('nombre', 'Activo');
-            })->first();
-            $coordCompras = Empleado::whereHas('puesto', function ($q) {
-                $q->where('nombre', 'Coordinador de compras');
-            })->whereHas('estatus', function ($q) {
-                $q->where('nombre', 'Activo');
-            })->first();
-
-            $correoDir = optional($dirAdmin)->correo_institucional;
-            // $correoDir = null;
-            $correoCoord = optional($coordCompras)->correo_institucional;
-            // $correoCoord = null;
-
-            if ($correoDir) {
-                $mail = Mail::to($correoDir);
-                if ($correoSolicitante) {
-                    $mail->cc($correoSolicitante);
-                }
-                if ($correoCoord) {
-                    $mail->cc($correoCoord);
-                }
-                $mail->send(new SendGasAutorizacion($orden));
-            } elseif ($correoCoord) {
-                $mail = Mail::to($correoCoord);
-                if ($correoSolicitante) {
-                    $mail->cc($correoSolicitante);
-                }
-                $mail->send(new SendGasAutorizacion($orden));
-            } elseif ($correoSolicitante) {
-                Mail::to($correoSolicitante)->send(new SendGasAutorizacion($orden));
-            }
+            return $this->respond(true, 'Autorización enviada correctamente.');
         }
+
+        $correosCopia = Empleado::whereHas('puesto', function ($q) {
+            $q->whereIn('nombre', ['Director administrativo', 'Coordinador de compras']);
+        })->whereHas('estatus', function ($q) {
+            $q->where('nombre', 'Activo');
+        })->pluck('correo_institucional')->all();
+
+        // prioridad: primero solicitante, luego copias. filtra nulos, vacíos, inválidos y duplicados
+        $destinatarios = collect(array_merge([$correoSolicitante], $correosCopia))
+            ->map(function ($correo) {
+                return trim((string) $correo);
+            })->filter(function ($correo) {
+                return filter_var($correo, FILTER_VALIDATE_EMAIL) !== false;
+            })->unique()->values();
+
+        if ($destinatarios->isNotEmpty()) {
+            $to = $destinatarios->first();
+            $cc = $destinatarios->slice(1)->all();
+
+            $mail = Mail::to($to);
+
+            if (!empty($cc)) {
+                $mail->cc($cc);
+            }
+            $mail->send(new SendGasAutorizacion($orden));
+        }
+
         return $this->respond(true, 'Autorización enviada correctamente.');
     }
 
@@ -980,7 +972,7 @@ class OCGasolinaVehicleController extends ApiController
         $dispersion = VehiclesDispersionGasolina::findOrFail($dispersionId);
 
         $dirAdmin = Empleado::with('user')->whereHas('puesto', function ($q) {
-            $q->where('nombre', 'Director Administrativo');
+            $q->where('nombre', 'Director administrativo');
         })->whereHas('estatus', function ($q) {
             $q->where('nombre', 'Activo');
         })->first();
