@@ -20,8 +20,7 @@ class Kernel extends ConsoleKernel
                 Schedule::THURSDAY,
                 Schedule::FRIDAY,
                 Schedule::SATURDAY,
-            ])
-            ->at('09:05');
+            ])->at('09:05');
 
         // Registra los dias a cuenta de vacaciones a quien cumple aniversario laboral (Pasada principal)
         $schedule->command('vacations:apply-dias-cuenta')

@@ -6,12 +6,13 @@ use App\Models\Empleado;
 use App\Models\Estatus;
 use App\Models\Sucursal;
 use App\Models\User;
+use App\Models\CargoADeptos;
+use App\Models\CargoASucursales;
 use App\Models\Vehicle;
-use App\Models\VehiclesDeptoCargoA;
 use App\Models\VehiclesDispersionAutomatica;
+use App\Models\VehiclesDispersionCargos;
 use App\Models\VehiclesDispersionGasolina;
 use App\Models\VehiclesGasolinaBitacora;
-use App\Models\VehiclesSucCargoA;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -85,22 +86,30 @@ class GenerarDispersionesAutomaticas extends Command
 
                 $vehiculo = Vehicle::find($vehicleId);
                 $resplonsableUnidad = $vehiculo?->responsable ?? $config->vehicle?->empleados?->first();
-                $sucursalResponsable = $resplonsableUnidad?->sucursal->nombre;
-                $deptoResponsable = $resplonsableUnidad?->departamento->nombre;
-                $sucursalVehiculo = $vehiculo?->sucursal->nombre;
-                $deptoVehiculo = $vehiculo?->departamento->nombre;
+                $sucursalResponsable = $resplonsableUnidad?->sucursal?->nombre;
+                $deptoResponsable = $resplonsableUnidad?->departamento?->nombre;
+                $sucursalVehiculo = $vehiculo?->sucursal?->nombre;
+                $deptoVehiculo = $vehiculo?->departamento?->nombre;
 
-                $sucCargo = VehiclesSucCargoA::where('nombre', $sucursalResponsable)->value('id') ?? VehiclesSucCargoA::where('nombre', $sucursalVehiculo)->value('id');
-                $deptoCargo = VehiclesDeptoCargoA::where('nombre', $deptoResponsable)->value('id') ?? VehiclesDeptoCargoA::where('nombre', $deptoVehiculo)->value('id');
+                $sucCargoId = CargoASucursales::where('nombre', $sucursalResponsable)->value('id')
+                    ?? CargoASucursales::where('nombre', $sucursalVehiculo)->value('id');
+                $deptoCargoId = null;
+                if ($sucCargoId) {
+                    $deptoCargoId = CargoADeptos::where('sucursal_cargo_id', $sucCargoId)
+                        ->where('nombre', $deptoResponsable)
+                        ->value('id')
+                        ?? CargoADeptos::where('sucursal_cargo_id', $sucCargoId)
+                        ->where('nombre', $deptoVehiculo)
+                        ->value('id')
+                        ?? CargoADeptos::where('sucursal_cargo_id', $sucCargoId)->value('id');
+                }
 
                 $lts = (int) $config->lts_cargar;
 
                 $dispersion = VehiclesDispersionGasolina::create([
                     'vehicle_id' => $vehicleId,
-                    'solicitado_por' => $resplonsableUnidad->id,
+                    'solicitado_por' => $resplonsableUnidad?->id,
                     'registrado_por' => $bitacoraUserId,
-                    'suc_cargo_id' => $sucCargo,
-                    'depto_cargo_id' => $deptoCargo,
                     'lts_solicitados' => $lts,
                     'lts_dispersados' => $lts,
                     'km_evento' => $kmEvento ?? 0,
@@ -110,6 +119,15 @@ class GenerarDispersionesAutomaticas extends Command
                     'estatus_id' => $estatusPorDispersar->id,
                     'is_automatica' => true,
                 ]);
+
+                if ($sucCargoId && $deptoCargoId) {
+                    VehiclesDispersionCargos::create([
+                        'dispersion_id' => $dispersion->id,
+                        'sucursal_id' => $sucCargoId,
+                        'depto_id' => $deptoCargoId,
+                        'porcentaje' => 100.0,
+                    ]);
+                }
 
                 VehiclesGasolinaBitacora::create([
                     'dispersion_id' => $dispersion->id,

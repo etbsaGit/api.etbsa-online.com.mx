@@ -134,7 +134,16 @@
                                 <tr style="background-color: #f8fafc;">
                                     <td style="border-bottom: 1px solid #e0e0e0;"><strong>Cargo a:</strong></td>
                                     <td style="border-bottom: 1px solid #e0e0e0;">
-                                        {{ optional($orden->sucursalCargo)->nombre ?? 'N/A' }} / {{ optional($orden->departamentoCargo)->nombre ?? 'N/A' }}
+                                        @if($orden->cargos && $orden->cargos->count() > 0)
+                                            @foreach($orden->cargos as $cargo)
+                                                <div>
+                                                    {{ optional($cargo->sucursalCargo)->nombre ?? 'N/A' }}@if($cargo->deptoCargo) / {{ $cargo->deptoCargo->nombre }}@endif
+                                                    <strong>({{ rtrim(rtrim(number_format((float) $cargo->porcentaje, 2, '.', ''), '0'), '.') }}%)</strong>
+                                                </div>
+                                            @endforeach
+                                        @else
+                                            N/A
+                                        @endif
                                     </td>
                                 </tr>
                                 <tr>

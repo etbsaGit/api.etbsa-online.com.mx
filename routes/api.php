@@ -82,6 +82,7 @@ use App\Http\Controllers\Api\TechniciansInvoiceController;
 use App\Http\Controllers\Api\RequisicionPersonalController;
 use App\Http\Controllers\Api\ProspectDistribucionController;
 use App\Http\Controllers\Api\VacationDiaCuentaController;
+use App\Http\Controllers\Api\CargoASucursalDeptoController;
 
 /*
 |--------------------------------------------------------------------------
@@ -535,7 +536,36 @@ Route::middleware(['auth:sanctum', 'cors'])->group(function () {
     Route::get('notifications/unread-count', [NotificationController::class, 'unreadCount']);
     Route::patch('notifications/{notification}/read', [NotificationController::class, 'markAsRead']);
     Route::post('notifications/test', [NotificationController::class, 'test']);
+
+    // Encargados SucursalDepartamentoACargo
+    Route::prefix('cargo-a')->group(function () {
+        Route::get('empleados', [CargoASucursalDeptoController::class, 'empleados']);
+
+        Route::get('sucursales', [CargoASucursalDeptoController::class, 'indexSucursales']);
+        Route::get('sucursales/all', [CargoASucursalDeptoController::class, 'allSucursales']);
+        Route::post('sucursales', [CargoASucursalDeptoController::class, 'storeSucursal']);
+        Route::put('sucursales/{sucursal}', [CargoASucursalDeptoController::class, 'updateSucursal']);
+        Route::delete('sucursales/{sucursal}', [CargoASucursalDeptoController::class, 'destroySucursal']);
+
+        Route::get('sucursales/{sucursal}/deptos', [CargoASucursalDeptoController::class, 'indexDeptos']);
+        Route::post('deptos', [CargoASucursalDeptoController::class, 'storeDepto']);
+        Route::put('deptos/{depto}', [CargoASucursalDeptoController::class, 'updateDepto']);
+        Route::delete('deptos/{depto}', [CargoASucursalDeptoController::class, 'destroyDepto']);
+    });
 });
+
+
+
+
+
+
+
+
+
+
+
+
+
 // //--------------------landingPage--------------------
 // Route::post('page/product/filter', [ProductController::class, 'filterProduct']);
 // Route::get('page/product/all', [ProductController::class, 'getAll']);
@@ -573,21 +603,3 @@ Route::get('empleado/archivos/{rfc}/{ine}', [EmpleadoController::class, 'findEmp
 //--------------------Bolsa de trabajo--------------------
 Route::get('bolsa/all', [RequisicionPersonalController::class, 'getAll']);
 Route::post('bolsa', [CandidatoController::class, 'store']);
-
-
-// test push notificaciones
-Route::middleware('auth:sanctum')->post('/test-push', function () {
-
-    App\Services\PushNotificationService::send(
-        user: auth()->user(),
-        title: 'Nuevo Seguimiento',
-        body: 'Revisa la info del nuevo seguimiento en la app',
-        data: [
-            'type' => '2hrs',
-        ]
-    );
-
-    return response()->json([
-        'success' => true,
-    ]);
-});

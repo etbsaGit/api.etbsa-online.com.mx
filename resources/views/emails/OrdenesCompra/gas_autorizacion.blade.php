@@ -359,13 +359,20 @@
                     </td>
                 </tr>
                 <tr>
-                    <td class="info-card" width="50%">
-                        <div class="info-label">Sucursal con Cargo</div>
-                        <div class="info-value">{{ $orden->sucursalCargo?->nombre ?? 'No especificada' }}</div>
-                    </td>
-                    <td class="info-card" width="50%">
-                        <div class="info-label">Departamento con Cargo</div>
-                        <div class="info-value">{{ $orden->departamentoCargo?->nombre ?? 'No especificado' }}</div>
+                    <td class="info-card" colspan="2">
+                        <div class="info-label">Distribución de Cargos (Sucursal / Departamento)</div>
+                        <div class="info-value">
+                            @if($orden->cargos && $orden->cargos->count() > 0)
+                                @foreach($orden->cargos as $cargo)
+                                    <div>
+                                        {{ $cargo->sucursalCargo?->nombre ?? 'N/A' }}@if($cargo->deptoCargo) / {{ $cargo->deptoCargo->nombre }}@endif
+                                        <strong>({{ rtrim(rtrim(number_format((float) $cargo->porcentaje, 2, '.', ''), '0'), '.') }}%)</strong>
+                                    </div>
+                                @endforeach
+                            @else
+                                No especificado
+                            @endif
+                        </div>
                     </td>
                 </tr>
                 <tr>

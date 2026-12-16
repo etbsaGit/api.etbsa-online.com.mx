@@ -179,8 +179,14 @@
             ?? $orden->registrador?->name
             ?? 'Un usuario';
 
-        $sucursalCargo = $orden->sucursalCargo?->nombre ?? 'No especificada';
-        $deptoCargo = $orden->departamentoCargo?->nombre ?? 'No especificado';
+        $cargosResumen = ($orden->cargos && $orden->cargos->count() > 0)
+            ? $orden->cargos->map(function ($c) {
+                $pct = rtrim(rtrim(number_format((float) $c->porcentaje, 2, '.', ''), '0'), '.');
+                $sucNombre = $c->sucursalCargo?->nombre ?? 'N/A';
+                $depNombre = $c->deptoCargo?->nombre;
+                return ($depNombre ? "{$sucNombre} / {$depNombre}" : $sucNombre) . " ({$pct}%)";
+            })->implode(', ')
+            : 'No especificado';
         $kmEvento = $orden->km_evento ?? $orden->vehicle?->km;
         $ltsSolicitados = $orden->lts_solicitados ?? 0;
     @endphp
@@ -199,8 +205,8 @@
 
         <div class="content">
             <div class="cargo-highlight-box">
-                <strong>{{ $nombreUsuario }}</strong> ha creado una solicitud de dispersión de gasolina con cargo a la sucursal
-                <strong>{{ $sucursalCargo }}</strong> y al departamento <strong>{{ $deptoCargo }}</strong>.
+                <strong>{{ $nombreUsuario }}</strong> ha creado una solicitud de dispersión de gasolina con cargo a:
+                <strong>{{ $cargosResumen }}</strong>.
             </div>
 
             <p class="intro">
@@ -302,13 +308,20 @@
                     </td>
                 </tr>
                 <tr>
-                    <td class="info-card" width="50%">
-                        <div class="info-label">Sucursal con Cargo</div>
-                        <div class="info-value">{{ $sucursalCargo }}</div>
-                    </td>
-                    <td class="info-card" width="50%">
-                        <div class="info-label">Departamento con Cargo</div>
-                        <div class="info-value">{{ $deptoCargo }}</div>
+                    <td class="info-card" colspan="2">
+                        <div class="info-label">Distribución de Cargos (Sucursal / Departamento)</div>
+                        <div class="info-value">
+                            @if($orden->cargos && $orden->cargos->count() > 0)
+                                @foreach($orden->cargos as $cargo)
+                                    <div>
+                                        {{ $cargo->sucursalCargo?->nombre ?? 'N/A' }}@if($cargo->deptoCargo) / {{ $cargo->deptoCargo->nombre }}@endif
+                                        <strong>({{ rtrim(rtrim(number_format((float) $cargo->porcentaje, 2, '.', ''), '0'), '.') }}%)</strong>
+                                    </div>
+                                @endforeach
+                            @else
+                                No especificado
+                            @endif
+                        </div>
                     </td>
                 </tr>
                 <tr>

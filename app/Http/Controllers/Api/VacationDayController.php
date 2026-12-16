@@ -251,7 +251,7 @@ class VacationDayController extends ApiController
         $mensaje = "";
 
         if ($method === "post") {
-            $mensaje = $solicitante . " ha solicitado vacaciones. Ingresa para ver los detalles y autorizar.";
+            $mensaje = $solicitante->nombreCompleto . " ha solicitado vacaciones. Ingresa para ver los detalles y autorizar.";
         } else if ($method === "put") {
             $mensaje = $solicitante->nombreCompleto . " ha actualizado su solicitud de vacaciones. Ingresa para ver los detalles y autorizar.";
         }

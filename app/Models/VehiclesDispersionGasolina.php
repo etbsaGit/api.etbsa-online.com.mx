@@ -17,8 +17,6 @@ class VehiclesDispersionGasolina extends Model
         'vehicle_id',
         'solicitado_por',
         'registrado_por',
-        'suc_cargo_id',
-        'depto_cargo_id',
         'lts_solicitados',
         'lts_dispersados',
         'km_evento',
@@ -54,16 +52,6 @@ class VehiclesDispersionGasolina extends Model
         return $this->belongsTo(User::class, 'registrado_por');
     }
 
-    public function sucursalCargo()
-    {
-        return $this->belongsTo(VehiclesSucCargoA::class, 'suc_cargo_id');
-    }
-
-    public function departamentoCargo()
-    {
-        return $this->belongsTo(VehiclesDeptoCargoA::class, 'depto_cargo_id');
-    }
-
     public function estatus()
     {
         return $this->belongsTo(Estatus::class, 'estatus_id');
@@ -80,6 +68,11 @@ class VehiclesDispersionGasolina extends Model
     {
         return $this->hasMany(VehiclesDispersionNotificados::class, 'dispersion_id')
             ->with('notificado');
+    }
+    public function cargos()
+    {
+        return $this->hasMany(VehiclesDispersionCargos::class, 'dispersion_id')
+            ->with(['sucursalCargo', 'deptoCargo']);
     }
 
     // -Scope-
@@ -110,11 +103,17 @@ class VehiclesDispersionGasolina extends Model
         }
 
         if (!empty($filters['suc_cargo_id'])) {
-            $query->where('suc_cargo_id', $filters['suc_cargo_id']);
+            $sucCargoId = (int) $filters['suc_cargo_id'];
+            $query->whereHas('cargos', function (Builder $q) use ($sucCargoId) {
+                $q->where('sucursal_id', $sucCargoId);
+            });
         }
 
         if (!empty($filters['depto_cargo_id'])) {
-            $query->where('depto_cargo_id', $filters['depto_cargo_id']);
+            $deptoCargoId = (int) $filters['depto_cargo_id'];
+            $query->whereHas('cargos', function (Builder $q) use ($deptoCargoId) {
+                $q->where('depto_id', $deptoCargoId);
+            });
         }
 
         if (!empty($filters['estatus_id'])) {

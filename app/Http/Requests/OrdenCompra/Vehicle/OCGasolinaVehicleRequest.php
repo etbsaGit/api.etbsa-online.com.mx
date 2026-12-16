@@ -68,8 +68,87 @@ class OCGasolinaVehicleRequest extends FormRequest
         return [
             'vehicle_id' => ['required', 'integer', 'exists:vehicles,id'],
             'solicitado_por' => ['nullable', 'integer', 'exists:empleados,id'],
-            'suc_cargo_id' => ['nullable', 'integer', 'exists:vehicles_suc_cargo_a,id'],
-            'depto_cargo_id' => ['nullable', 'integer', 'exists:vehicles_depto_cargo_a,id'],
+            'cargos' => [
+                'required',
+                'array',
+                'min:1',
+                function ($attribute, $value, $fail) {
+                    if (!is_array($value) || count($value) === 0) {
+                        $fail('Debe agregar al menos una sucursal y departamento con cargo.');
+                        return;
+                    }
+
+                    $total = 0.0;
+                    $seenPairs = [];
+                    $hasNullDepto = false;
+                    $hasNonNullDepto = false;
+                    $uniqueSucursalIds = [];
+
+                    foreach ($value as $idx => $cargo) {
+                        $sucId = isset($cargo['sucursal_id']) ? (int) $cargo['sucursal_id'] : 0;
+                        $deptoId = !empty($cargo['depto_id']) ? (int) $cargo['depto_id'] : null;
+                        $pct = isset($cargo['porcentaje']) ? (float) $cargo['porcentaje'] : 0.0;
+
+                        if ($pct <= 0 || $pct > 100) {
+                            $fail('Cada cargo debe tener un porcentaje mayor a 0 y menor o igual a 100.');
+                            return;
+                        }
+
+                        if ($deptoId === null) {
+                            $hasNullDepto = true;
+                        } else {
+                            $hasNonNullDepto = true;
+                        }
+
+                        if ($sucId > 0) {
+                            $uniqueSucursalIds[$sucId] = true;
+                            $pairKey = "{$sucId}-" . ($deptoId ?? 'null');
+                            if (isset($seenPairs[$pairKey])) {
+                                $fail('No se puede repetir la misma sucursal y departamento en los cargos.');
+                                return;
+                            }
+                            $seenPairs[$pairKey] = true;
+
+                            if ($deptoId !== null) {
+                                $belongsToSucursal = DB::table('cargo_a_deptos')
+                                    ->where('id', $deptoId)
+                                    ->where('sucursal_cargo_id', $sucId)
+                                    ->exists();
+                                if (!$belongsToSucursal) {
+                                    $fail('El departamento seleccionado en el cargo #' . ($idx + 1) . ' no pertenece a la sucursal indicada.');
+                                    return;
+                                }
+                            }
+                        }
+
+                        $total += $pct;
+                    }
+
+                    if ($hasNullDepto) {
+                        if ($hasNonNullDepto) {
+                            $fail('No se pueden mezclar cargos sin departamento con cargos con departamento específico.');
+                            return;
+                        }
+                        $totalSucursalesDb = DB::table('cargo_a_sucursales')->count();
+                        if ($totalSucursalesDb === 0 || count($uniqueSucursalIds) !== $totalSucursalesDb) {
+                            $fail('El departamento solo puede omitirse cuando se seleccionan Todas las Sucursales.');
+                            return;
+                        }
+                    }
+
+                    if (count($value) === 1 && abs($total - 100.0) > 0.01) {
+                        $fail('Cuando solo existe un cargo, el porcentaje debe ser 100%.');
+                        return;
+                    }
+
+                    if (abs($total - 100.0) > 0.01) {
+                        $fail('La suma de los porcentajes de los cargos debe ser exactamente 100% (actualmente suma ' . round($total, 2) . '%).');
+                    }
+                },
+            ],
+            'cargos.*.sucursal_id' => ['required', 'integer', 'exists:cargo_a_sucursales,id'],
+            'cargos.*.depto_id' => ['nullable', 'integer', 'exists:cargo_a_deptos,id'],
+            'cargos.*.porcentaje' => ['required', 'numeric', 'gt:0', 'max:100'],
             'lts_solicitados' => ['required', 'integer', 'min:1'],
             'lts_dispersados' => ['nullable', 'integer', 'min:0'],
             'km_evento' => [
@@ -92,13 +171,15 @@ class OCGasolinaVehicleRequest extends FormRequest
             ],
             'remove_foto_km' => ['nullable', 'boolean'],
             'notas' => [
-                Rule::requiredIf(fn() => is_array($this->input('notificados_ids')) && count(array_filter($this->input('notificados_ids'))) > 0),
+                Rule::requiredIf(fn() => is_array($this->input('manual_notificados_ids')) && count(array_filter($this->input('manual_notificados_ids'))) > 0),
                 'nullable',
                 'string',
             ],
             'estatus_id' => ['nullable', 'integer', 'exists:estatus,id'],
             'notificados_ids' => ['nullable', 'array'],
             'notificados_ids.*' => ['integer', 'exists:empleados,id'],
+            'manual_notificados_ids' => ['nullable', 'array'],
+            'manual_notificados_ids.*' => ['integer', 'exists:empleados,id'],
         ];
     }
 
@@ -108,8 +189,17 @@ class OCGasolinaVehicleRequest extends FormRequest
             'vehicle_id.required' => 'La unidad / vehículo es obligatoria',
             'vehicle_id.exists' => 'La unidad seleccionada no existe',
             'solicitado_por.exists' => 'El empleado solicitante seleccionado no existe',
-            'suc_cargo_id.exists' => 'La sucursal con cargo seleccionada no existe',
-            'depto_cargo_id.exists' => 'El departamento con cargo seleccionado no existe',
+            'cargos.required' => 'Debe agregar al menos un cargo (sucursal y departamento)',
+            'cargos.array' => 'El formato de los cargos no es válido',
+            'cargos.min' => 'Debe agregar al menos un cargo (sucursal y departamento)',
+            'cargos.*.sucursal_id.required' => 'Seleccione la sucursal en cada cargo',
+            'cargos.*.sucursal_id.exists' => 'La sucursal con cargo seleccionada no existe',
+            'cargos.*.depto_id.required' => 'Seleccione el departamento en cada cargo',
+            'cargos.*.depto_id.exists' => 'El departamento con cargo seleccionado no existe',
+            'cargos.*.porcentaje.required' => 'Indique el porcentaje en cada cargo',
+            'cargos.*.porcentaje.numeric' => 'El porcentaje debe ser un valor numérico',
+            'cargos.*.porcentaje.gt' => 'El porcentaje debe ser mayor a 0',
+            'cargos.*.porcentaje.max' => 'El porcentaje no puede exceder 100%',
             'lts_solicitados.required' => 'Los litros solicitados son obligatorios',
             'lts_solicitados.integer' => 'Los litros solicitados deben ser un número entero',
             'lts_solicitados.min' => 'Los litros solicitados deben ser al menos 1',

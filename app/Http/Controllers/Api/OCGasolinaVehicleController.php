@@ -6,12 +6,13 @@ use App\Exports\GasolinaDispersionExport;
 use App\Models\Vehicle;
 use App\Models\Empleado;
 use App\Models\Estatus;
+use App\Models\CargoADeptos;
+use App\Models\CargoASucursales;
 use App\Models\VehiclesDispersionAutomatica;
+use App\Models\VehiclesDispersionCargos;
 use App\Models\VehiclesDispersionGasolina;
 use App\Models\VehiclesDispersionNotificados;
 use App\Models\VehiclesGasolinaBitacora;
-use App\Models\VehiclesSucCargoA;
-use App\Models\VehiclesDeptoCargoA;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -40,10 +41,11 @@ class OCGasolinaVehicleController extends ApiController
         'vehicle.sucursal',
         'vehicle.departamento',
         'vehicle.linea',
-        'solicitante',
+        'solicitante.sucursal',
+        'solicitante.departamento',
         'registrador.empleado',
-        'sucursalCargo',
-        'departamentoCargo',
+        'cargos.sucursalCargo',
+        'cargos.deptoCargo',
         'estatus',
         'bitacora.user.empleado',
         'bitacora.estatus',
@@ -236,6 +238,61 @@ class OCGasolinaVehicleController extends ApiController
     }
 
     /**
+     * Resuelve los IDs de empleados a notificar automáticamente:
+     * - Encargado de cada sucursal cargo
+     * - Encargado de cada departamento cargo en esa sucursal
+     * - Encargado de la sucursal del solicitante (buscada en CargoASucursales)
+     */
+    private function resolveAutoNotificadosIds(array $cargos, ?int $solicitadoPor): array
+    {
+        $ids = [];
+
+        $sucursalIds = array_values(array_unique(array_filter(array_map(
+            fn($c) => isset($c['sucursal_id']) ? (int) $c['sucursal_id'] : 0,
+            $cargos
+        ))));
+
+        $deptoIds = array_values(array_unique(array_filter(array_map(
+            fn($c) => isset($c['depto_id']) ? (int) $c['depto_id'] : 0,
+            $cargos
+        ))));
+
+        if (!empty($sucursalIds)) {
+            $sucEncargados = CargoASucursales::whereIn('id', $sucursalIds)
+                ->whereNotNull('encargado_id')
+                ->pluck('encargado_id')
+                ->all();
+            $ids = array_merge($ids, $sucEncargados);
+        }
+
+        if (!empty($deptoIds)) {
+            $deptoEncargados = CargoADeptos::whereIn('id', $deptoIds)
+                ->whereNotNull('encargado_id')
+                ->pluck('encargado_id')
+                ->all();
+            $ids = array_merge($ids, $deptoEncargados);
+        }
+
+        if (!empty($solicitadoPor)) {
+            $solicitante = Empleado::with('sucursal')->find($solicitadoPor);
+            $sucNombre = trim((string) ($solicitante?->sucursal?->nombre ?? ''));
+            if ($sucNombre !== '') {
+                $targetNorm = Str::lower(Str::ascii($sucNombre));
+                $matchedSuc = CargoASucursales::whereNotNull('encargado_id')
+                    ->get()
+                    ->first(function ($suc) use ($targetNorm) {
+                        return Str::lower(Str::ascii(trim((string) $suc->nombre))) === $targetNorm;
+                    });
+                if ($matchedSuc && $matchedSuc->encargado_id) {
+                    $ids[] = (int) $matchedSuc->encargado_id;
+                }
+            }
+        }
+
+        return array_values(array_unique(array_filter(array_map('intval', $ids))));
+    }
+
+    /**
      * Registra una nueva Solicitud de Dispersión de Gasolina.
      */
     public function store(OCGasolinaVehicleRequest $request)
@@ -257,8 +314,6 @@ class OCGasolinaVehicleController extends ApiController
                 'vehicle_id' => $validated['vehicle_id'],
                 'solicitado_por' => $solicitadoPor,
                 'registrado_por' => auth()->id(),
-                'suc_cargo_id' => $validated['suc_cargo_id'] ?? null,
-                'depto_cargo_id' => $validated['depto_cargo_id'] ?? null,
                 'lts_solicitados' => (int) $validated['lts_solicitados'],
                 'lts_dispersados' => isset($validated['lts_dispersados']) ? (int) $validated['lts_dispersados'] : null,
                 'km_evento' => (int) $validated['km_evento'],
@@ -269,20 +324,36 @@ class OCGasolinaVehicleController extends ApiController
                 'is_automatica' => false,
             ]);
 
+            $cargos = $validated['cargos'] ?? [];
+            foreach ($cargos as $cargo) {
+                VehiclesDispersionCargos::create([
+                    'dispersion_id' => $dispersion->id,
+                    'sucursal_id' => (int) $cargo['sucursal_id'],
+                    'depto_id' => !empty($cargo['depto_id']) ? (int) $cargo['depto_id'] : null,
+                    'porcentaje' => count($cargos) === 1 ? 100.0 : round((float) $cargo['porcentaje'], 2),
+                ]);
+            }
+
             $fotoInput = $request->file('foto_km') ?? $request->input('foto_km');
             if (!empty($fotoInput)) {
                 $fotoKmUrl = $this->saveFotoKmToS3($fotoInput, $dispersion->id, (int) $validated['vehicle_id']);
                 $dispersion->update(['foto_km_url' => $fotoKmUrl]);
             }
 
-            if (!empty($validated['notificados_ids']) && is_array($validated['notificados_ids'])) {
-                $uniqueNotificados = array_unique(array_filter(array_map('intval', $validated['notificados_ids'])));
-                foreach ($uniqueNotificados as $notificadoId) {
-                    VehiclesDispersionNotificados::create([
-                        'dispersion_id' => $dispersion->id,
-                        'notificado_id' => $notificadoId,
-                    ]);
-                }
+            $manualNotificados = !empty($validated['notificados_ids']) && is_array($validated['notificados_ids'])
+                ? $validated['notificados_ids']
+                : [];
+            $autoNotificados = $this->resolveAutoNotificadosIds($cargos, $solicitadoPor ? (int) $solicitadoPor : null);
+            $uniqueNotificados = array_values(array_unique(array_filter(array_map(
+                'intval',
+                array_merge($autoNotificados, $manualNotificados)
+            ))));
+
+            foreach ($uniqueNotificados as $notificadoId) {
+                VehiclesDispersionNotificados::create([
+                    'dispersion_id' => $dispersion->id,
+                    'notificado_id' => $notificadoId,
+                ]);
             }
 
             $bitacora = $this->insertBitacora($dispersion->id, $estatus_id, 'Solicitud de dispersión de gasolina creada');
@@ -295,9 +366,9 @@ class OCGasolinaVehicleController extends ApiController
             $dispersionId = $dispersion->id;
             dispatch(function () use ($dispersionId) {
                 try {
-                    $this->mailSolicitudGasolina($dispersionId);
+                    // $this->mailSolicitudGasolina($dispersionId);
                     $this->mailNotificadosGasolina($dispersionId);
-                    $this->sendPushNotificacionSolicitud($dispersionId);
+                    // $this->sendPushNotificacionSolicitud($dispersionId);
                 } catch (\Throwable $e) {
                     \Log::error("Error enviando correo de gasolina para solicitud #{$dispersionId}: " . $e->getMessage());
                 }
@@ -351,8 +422,6 @@ class OCGasolinaVehicleController extends ApiController
             $dispersion->update([
                 'vehicle_id' => $validated['vehicle_id'],
                 'solicitado_por' => $validated['solicitado_por'] ?? $dispersion->solicitado_por,
-                'suc_cargo_id' => $validated['suc_cargo_id'] ?? null,
-                'depto_cargo_id' => $validated['depto_cargo_id'] ?? null,
                 'lts_solicitados' => (int) $validated['lts_solicitados'],
                 'lts_dispersados' => array_key_exists('lts_dispersados', $validated) && $validated['lts_dispersados'] !== null
                     ? (int) $validated['lts_dispersados']
@@ -366,15 +435,46 @@ class OCGasolinaVehicleController extends ApiController
                 'notas' => $validated['notas'] ?? $dispersion->notas,
             ]);
 
-            if (array_key_exists('notificados_ids', $validated) && is_array($validated['notificados_ids'])) {
-                $dispersion->notificados()->delete();
-                $uniqueNotificados = array_unique(array_filter(array_map('intval', $validated['notificados_ids'])));
-                foreach ($uniqueNotificados as $notificadoId) {
-                    VehiclesDispersionNotificados::create([
+            if (array_key_exists('cargos', $validated) && is_array($validated['cargos'])) {
+                $dispersion->cargos()->delete();
+                $cargos = $validated['cargos'];
+                foreach ($cargos as $cargo) {
+                    VehiclesDispersionCargos::create([
                         'dispersion_id' => $dispersion->id,
-                        'notificado_id' => $notificadoId,
+                        'sucursal_id' => (int) $cargo['sucursal_id'],
+                        'depto_id' => !empty($cargo['depto_id']) ? (int) $cargo['depto_id'] : null,
+                        'porcentaje' => count($cargos) === 1 ? 100.0 : round((float) $cargo['porcentaje'], 2),
                     ]);
                 }
+            }
+
+            $cargosParaNotificar = array_key_exists('cargos', $validated) && is_array($validated['cargos'])
+                ? $validated['cargos']
+                : $dispersion->cargos()->get()->map(fn($c) => [
+                    'sucursal_id' => (int) $c->sucursal_id,
+                    'depto_id' => (int) $c->depto_id,
+                ])->all();
+
+            $solicitadoPorFinal = $validated['solicitado_por'] ?? $dispersion->solicitado_por;
+            $autoNotificados = $this->resolveAutoNotificadosIds(
+                $cargosParaNotificar,
+                $solicitadoPorFinal ? (int) $solicitadoPorFinal : null
+            );
+
+            $manualNotificados = array_key_exists('notificados_ids', $validated) && is_array($validated['notificados_ids'])
+                ? $validated['notificados_ids']
+                : [];
+
+            $dispersion->notificados()->delete();
+            $uniqueNotificados = array_values(array_unique(array_filter(array_map(
+                'intval',
+                array_merge($autoNotificados, $manualNotificados)
+            ))));
+            foreach ($uniqueNotificados as $notificadoId) {
+                VehiclesDispersionNotificados::create([
+                    'dispersion_id' => $dispersion->id,
+                    'notificado_id' => $notificadoId,
+                ]);
             }
 
             $bitacora = $this->insertBitacora(
@@ -405,6 +505,7 @@ class OCGasolinaVehicleController extends ApiController
             if (!empty($dispersion->foto_km_url)) {
                 $this->deleteFotoKmFromS3($dispersion->foto_km_url);
             }
+            $dispersion->cargos()->delete();
             $dispersion->notificados()->delete();
             $dispersion->bitacora()->delete();
             $dispersion->delete();
@@ -775,16 +876,47 @@ class OCGasolinaVehicleController extends ApiController
         $maxId = (int) DB::table('vehicles_dispersion_gasolina')->max('id');
         $nextId = $maxId > 0 ? $maxId + 1 : 1;
 
+        $sucursalesCargo = CargoASucursales::with([
+            'encargado',
+            'deptos' => function ($q) {
+                $q->with('encargado')->orderBy('nombre', 'asc');
+            },
+        ])->orderBy('nombre', 'asc')->get();
+
+        $sucursalesCargo->each(function ($suc) {
+            if ($suc->encargado) {
+                $suc->encargado->setAppends(['nombreCompleto', 'apellidoCompleto', 'picture']);
+            }
+            if ($suc->deptos) {
+                $suc->deptos->each(function ($dep) {
+                    if ($dep->encargado) {
+                        $dep->encargado->setAppends(['nombreCompleto', 'apellidoCompleto', 'picture']);
+                    }
+                });
+            }
+        });
+
+        $deptosCargo = CargoADeptos::with(['sucursal', 'encargado'])
+            ->orderBy('nombre', 'asc')
+            ->get();
+
+        $deptosCargo->each(function ($dep) {
+            if ($dep->encargado) {
+                $dep->encargado->setAppends(['nombreCompleto', 'apellidoCompleto', 'picture']);
+            }
+        });
+
         $data = [
             'next_id' => $nextId,
             'vehicles' => $vehicles,
-            'empleados' => Empleado::whereHas('estatus', function ($q) {
-                $q->where('nombre', 'Activo');
-            })->orderBy('apellido_paterno', 'asc')
+            'empleados' => Empleado::with(['departamento', 'sucursal'])
+                ->whereHas('estatus', function ($q) {
+                    $q->where('nombre', 'Activo');
+                })->orderBy('apellido_paterno', 'asc')
                 ->get()
-                ->each->setAppends(['nombreCompleto', 'apellidoCompleto']),
-            'sucursales_cargo' => VehiclesSucCargoA::orderBy('nombre', 'asc')->get(),
-            'deptos_cargo' => VehiclesDeptoCargoA::orderBy('nombre', 'asc')->get(),
+                ->each->setAppends(['nombreCompleto', 'apellidoCompleto', 'picture']),
+            'sucursales_cargo' => $sucursalesCargo,
+            'deptos_cargo' => $deptosCargo,
             'estatus' => Estatus::where('tipo_estatus', 'servicio-unidad')->get(),
             'status_counts' => $this->getEstatusCounts(),
         ];
