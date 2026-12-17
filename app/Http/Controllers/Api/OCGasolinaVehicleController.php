@@ -142,8 +142,14 @@ class OCGasolinaVehicleController extends ApiController
 
         $this->optimizeDispersionEmpleados($ordenes->getCollection());
 
+        $isAutomaticaFilter = isset($filters['is_automatica'])
+            && $filters['is_automatica'] !== ''
+            && $filters['is_automatica'] !== null
+            ? filter_var($filters['is_automatica'], FILTER_VALIDATE_BOOLEAN)
+            : null;
+
         $response = $ordenes->toArray();
-        $response['status_counts'] = $this->getEstatusCounts();
+        $response['status_counts'] = $this->getEstatusCounts(null, null, $isAutomaticaFilter);
 
         return $this->respond($response);
     }
@@ -229,10 +235,16 @@ class OCGasolinaVehicleController extends ApiController
                 });
         }
 
+        $isAutomaticaFilter = isset($filters['is_automatica'])
+            && $filters['is_automatica'] !== ''
+            && $filters['is_automatica'] !== null
+            ? filter_var($filters['is_automatica'], FILTER_VALIDATE_BOOLEAN)
+            : null;
+
         $response = $ordenes->toArray();
         $response['assigned_vehicle'] = $assignedVehicles->first();
         $response['assigned_vehicles'] = $assignedVehicles;
-        $response['status_counts'] = $this->getEstatusCounts(null, $empleado->id);
+        $response['status_counts'] = $this->getEstatusCounts(null, $empleado->id, $isAutomaticaFilter);
 
         return $this->respond($response);
     }
@@ -367,7 +379,7 @@ class OCGasolinaVehicleController extends ApiController
             dispatch(function () use ($dispersionId) {
                 try {
                     // $this->mailSolicitudGasolina($dispersionId);
-                    $this->mailNotificadosGasolina($dispersionId);
+                    // $this->mailNotificadosGasolina($dispersionId);
                     // $this->sendPushNotificacionSolicitud($dispersionId);
                 } catch (\Throwable $e) {
                     \Log::error("Error enviando correo de gasolina para solicitud #{$dispersionId}: " . $e->getMessage());
@@ -678,10 +690,10 @@ class OCGasolinaVehicleController extends ApiController
             $dispersionId = $dispersion->id;
             dispatch(function () use ($dispersionId, $autorizado) {
                 try {
-                    $this->mailDispersionAutorizacion($dispersionId, $autorizado);
-                    $this->sendPushNotificacionAutorizacion($dispersionId);
+                    // $this->mailDispersionAutorizacion($dispersionId, $autorizado);
+                    // $this->sendPushNotificacionAutorizacion($dispersionId);
                     if ($autorizado === true) {
-                        $this->sendPushNotificacionToCC($dispersionId);
+                        // $this->sendPushNotificacionToCC($dispersionId);
                     }
                 } catch (\Throwable $e) {
                     \Log::error("Error enviando correo de autorización de gasolina #{$dispersionId}: " . $e->getMessage());
@@ -777,8 +789,8 @@ class OCGasolinaVehicleController extends ApiController
             foreach ($successIds as $dispId) {
                 dispatch(function () use ($dispId) {
                     try {
-                        $this->mailDispersionAutorizacion($dispId, true);
-                        $this->sendPushNotificacionAutorizacion($dispId);
+                        // $this->mailDispersionAutorizacion($dispId, true);
+                        // $this->sendPushNotificacionAutorizacion($dispId);
                     } catch (\Throwable $e) {
                         \Log::error("Error enviando correo de autorización masiva de gasolina #{$dispId}: " . $e->getMessage());
                     }
@@ -818,8 +830,8 @@ class OCGasolinaVehicleController extends ApiController
             $dispersionId = $dispersion->id;
             dispatch(function () use ($dispersionId) {
                 try {
-                    $this->mailGasolinaDispersada($dispersionId);
-                    $this->sendPushNotificacionDispersada($dispersionId);
+                    // $this->mailGasolinaDispersada($dispersionId);
+                    // $this->sendPushNotificacionDispersada($dispersionId);
                 } catch (\Throwable $e) {
                     \Log::error("Error enviando correo de gasolina dispersada #{$dispersionId}: " . $e->getMessage());
                 }
@@ -833,6 +845,121 @@ class OCGasolinaVehicleController extends ApiController
             DB::rollBack();
             return response()->json([
                 'message' => $e->getMessage()
+            ], 500);
+        }
+    }
+
+    /**
+     * Marcar varias solicitudes (manuales o automáticas) en estatus "Por dispersar" como "Dispersada" de golpe.
+     * Permite especificar lts_dispersados por solicitud mediante `items: [{ id, lts_dispersados }]` o enviar `ids: [...]`.
+     */
+    public function dispersarMasivo(Request $request)
+    {
+        $validated = $request->validate([
+            'ids' => 'nullable|array',
+            'ids.*' => 'required|integer|exists:vehicles_dispersion_gasolina,id',
+            'items' => 'nullable|array',
+            'items.*.id' => 'required|integer|exists:vehicles_dispersion_gasolina,id',
+            'items.*.lts_dispersados' => 'nullable|integer|min:0',
+        ]);
+
+        $rawItems = [];
+        if (!empty($validated['items']) && is_array($validated['items'])) {
+            $rawItems = $validated['items'];
+        } elseif (!empty($validated['ids']) && is_array($validated['ids'])) {
+            $rawItems = array_map(fn($id) => ['id' => (int) $id], $validated['ids']);
+        }
+
+        if (empty($rawItems)) {
+            return response()->json([
+                'message' => 'Debe seleccionar al menos una solicitud para dispersar.'
+            ], 422);
+        }
+
+        $estatusDispersada = Estatus::where('nombre', 'Dispersada')
+            ->where('tipo_estatus', 'servicio-unidad')
+            ->first();
+
+        if (!$estatusDispersada) {
+            return response()->json([
+                'message' => 'No se encontró el estatus "Dispersada" para servicio-unidad.'
+            ], 422);
+        }
+
+        $estatusPorDispersar = Estatus::where('nombre', 'Por dispersar')
+            ->where('tipo_estatus', 'servicio-unidad')
+            ->first();
+
+        $estatusDispersadaId = (int) $estatusDispersada->id;
+        $estatusPorDispersarId = $estatusPorDispersar ? (int) $estatusPorDispersar->id : null;
+
+        DB::beginTransaction();
+        try {
+            $seenIds = [];
+            $successIds = [];
+
+            foreach ($rawItems as $item) {
+                $dispId = (int) ($item['id'] ?? 0);
+                if (!$dispId || isset($seenIds[$dispId])) {
+                    continue;
+                }
+                $seenIds[$dispId] = true;
+
+                $dispersion = VehiclesDispersionGasolina::find($dispId);
+                if (!$dispersion) {
+                    continue;
+                }
+
+                // Solo procesar solicitudes en estatus "Por dispersar"
+                if ($estatusPorDispersarId && (int) $dispersion->estatus_id !== $estatusPorDispersarId) {
+                    continue;
+                }
+
+                $ltsDispersados = array_key_exists('lts_dispersados', $item) && $item['lts_dispersados'] !== null && $item['lts_dispersados'] !== ''
+                    ? (int) $item['lts_dispersados']
+                    : (int) ($dispersion->lts_dispersados ?? $dispersion->lts_solicitados ?? 0);
+
+                $dispersion->update([
+                    'estatus_id' => $estatusDispersadaId,
+                    'lts_dispersados' => $ltsDispersados,
+                ]);
+
+                $this->insertBitacora(
+                    $dispersion->id,
+                    $estatusDispersadaId,
+                    "La solicitud de dispersión de gasolina ha sido surtida (dispersión masiva - {$ltsDispersados} Lts)"
+                );
+                $successIds[] = $dispersion->id;
+            }
+
+            if (empty($successIds)) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => 'Ninguna de las solicitudes seleccionadas se encuentra en estatus "Por dispersar".'
+                ], 422);
+            }
+
+            DB::commit();
+
+            foreach ($successIds as $dispId) {
+                dispatch(function () use ($dispId) {
+                    try {
+                        // $this->mailGasolinaDispersada($dispId);
+                        // $this->sendPushNotificacionDispersada($dispId);
+                    } catch (\Throwable $e) {
+                        \Log::error("Error enviando correo de dispersión masiva de gasolina #{$dispId}: " . $e->getMessage());
+                    }
+                })->afterResponse();
+            }
+
+            return $this->respond(
+                ['ids_dispersados' => $successIds],
+                count($successIds) . ' solicitud(es) marcada(s) como dispersada(s) correctamente.'
+            );
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            return response()->json([
+                'message' => 'Error al procesar dispersión masiva: ' . $e->getMessage()
             ], 500);
         }
     }
@@ -927,7 +1054,7 @@ class OCGasolinaVehicleController extends ApiController
     /**
      * Obtiene el conteo de solicitudes por estatus (Solicitado, Por dispersar, Dispersada, No Autorizado).
      */
-    private function getEstatusCounts(?array $vehicleIds = null, ?int $solicitanteId = null): array
+    private function getEstatusCounts(?array $vehicleIds = null, ?int $solicitanteId = null, ?bool $isAutomatica = null): array
     {
         $estatusList = Estatus::where('tipo_estatus', 'servicio-unidad')->get();
         $solicitado = $estatusList->firstWhere('nombre', 'Solicitado');
@@ -943,11 +1070,20 @@ class OCGasolinaVehicleController extends ApiController
             $query->where('solicitado_por', $solicitanteId);
         }
 
-        $countsByStatus = (clone $query)
+        $statusQuery = clone $query;
+        if ($isAutomatica !== null) {
+            $statusQuery->where('is_automatica', $isAutomatica);
+        }
+
+        $countsByStatus = $statusQuery
             ->whereIn('estatus_id', $estatusList->pluck('id'))
             ->groupBy('estatus_id')
             ->select('estatus_id', DB::raw('COUNT(*) as total'))
             ->pluck('total', 'estatus_id');
+
+        $manualesCount = (clone $query)
+            ->where('is_automatica', false)
+            ->count();
 
         $automaticasCount = (clone $query)
             ->where('is_automatica', true)
@@ -958,6 +1094,7 @@ class OCGasolinaVehicleController extends ApiController
             'por_dispersar' => (int) ($countsByStatus[$porDispersar?->id] ?? 0),
             'dispersado' => (int) ($countsByStatus[$dispersado?->id] ?? 0),
             'no_autorizado' => (int) ($countsByStatus[$noAutorizado?->id] ?? 0),
+            'manuales' => (int) $manualesCount,
             'automaticas' => (int) $automaticasCount,
             'solicitado_id' => $solicitado?->id,
             'por_dispersar_id' => $porDispersar?->id,
@@ -1329,6 +1466,43 @@ class OCGasolinaVehicleController extends ApiController
             $periodoLabel = "Rango de Fechas ({$desdeFmt} al {$hastaFmt})";
         }
 
+        $tipoSolicitud = $request->input('tipo_solicitud', 'ambas');
+        if ($tipoSolicitud === 'manuales') {
+            $filters['is_automatica'] = false;
+            $tipoLabel = 'Solo Manuales';
+            $fileSuffix = 'Manuales';
+        } elseif ($tipoSolicitud === 'automaticas') {
+            $filters['is_automatica'] = true;
+            $tipoLabel = 'Solo Automáticas';
+            $fileSuffix = 'Automaticas';
+        } else {
+            unset($filters['is_automatica']);
+            $tipoLabel = 'Automáticas y Manuales';
+            $fileSuffix = 'Todas';
+        }
+
+        $periodoLabel .= "   |   Tipo: {$tipoLabel}";
+
+        if ($request->has('estatus_ids')) {
+            $rawEstatusIds = $request->input('estatus_ids', []);
+            $estatusIds = is_array($rawEstatusIds)
+                ? array_values(array_unique(array_filter(array_map('intval', $rawEstatusIds))))
+                : [];
+            if (empty($estatusIds)) {
+                return response()->json([
+                    'message' => 'Debe seleccionar al menos un estatus para exportar.'
+                ], 422);
+            }
+            $filters['estatus_id'] = $estatusIds;
+
+            $selectedStatusNames = Estatus::whereIn('id', $estatusIds)
+                ->pluck('nombre')
+                ->all();
+            if (!empty($selectedStatusNames)) {
+                $periodoLabel .= '   |   Estatus: ' . implode(', ', $selectedStatusNames);
+            }
+        }
+
         if (filter_var($request->input('only_my_unit', false), FILTER_VALIDATE_BOOLEAN)) {
             $empleado = $request->user()?->empleado;
             if ($empleado) {
@@ -1352,7 +1526,7 @@ class OCGasolinaVehicleController extends ApiController
         $dateStr = $now->format('Y-m-d');
 
         return $this->respond([
-            'file_name' => "Reporte_Dispersiones_Gasolina_{$dateStr}.xlsx",
+            'file_name' => "Reporte_Dispersiones_Gasolina_{$fileSuffix}_{$dateStr}.xlsx",
             'file_base64' => base64_encode($rawXlsx),
             'total_registros' => $ordenes->count(),
         ]);

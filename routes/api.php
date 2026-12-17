@@ -494,6 +494,7 @@ Route::middleware(['auth:sanctum', 'cors'])->group(function () {
     Route::post('gasolina/{id}/cotizacion', [OCGasolinaVehicleController::class, 'uploadCotizacion']);
     Route::post('gasolina/autorizar', [OCGasolinaVehicleController::class, 'autorizarOrdenCompra']);
     Route::post('gasolina/autorizar-masivo', [OCGasolinaVehicleController::class, 'autorizarMasivo']);
+    Route::post('gasolina/dispersar-masivo', [OCGasolinaVehicleController::class, 'dispersarMasivo']);
     Route::post('gasolina/{id}/dispersada', [OCGasolinaVehicleController::class, 'marcarDispersada']);
     Route::post('gasolina/marcarDispersada/{id}', [OCGasolinaVehicleController::class, 'marcarDispersada']);
     Route::apiResource('gasolina', OCGasolinaVehicleController::class);
