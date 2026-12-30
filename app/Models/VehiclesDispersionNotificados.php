@@ -14,11 +14,14 @@ class VehiclesDispersionNotificados extends Model
     protected $fillable = [
         'dispersion_id',
         'notificado_id',
+        'vobo',
+        'comentarios'
     ];
 
     protected $casts = [
         'dispersion_id' => 'integer',
         'notificado_id' => 'integer',
+        'vobo' => 'boolean',
     ];
 
     public function dispersion()

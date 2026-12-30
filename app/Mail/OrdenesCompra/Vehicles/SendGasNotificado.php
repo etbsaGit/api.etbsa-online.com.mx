@@ -27,11 +27,8 @@ class SendGasNotificado extends Mailable
      */
     public function envelope(): Envelope
     {
-        $sucursalCargo = $this->orden->sucursalCargo?->nombre ?? 'Sin sucursal';
-        $deptoCargo = $this->orden->departamentoCargo?->nombre ?? 'Sin departamento';
-
         return new Envelope(
-            subject: "Aviso de Solicitud de Gasolina #{$this->orden->id} con cargo a {$sucursalCargo} / {$deptoCargo}",
+            subject: "Aviso de Cargo a tu Sucursal/Departamento - Solicitud de Gasolina #{$this->orden->id}",
         );
     }
 

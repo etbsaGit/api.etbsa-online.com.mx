@@ -22,6 +22,7 @@ use App\Http\Controllers\Api\OCServiceVehicleController;
 use App\Http\Controllers\Api\OCGasolinaVehicleController;
 use App\Http\Controllers\Api\UsedDocController;
 use App\Http\Controllers\Api\VehicleController;
+use App\Http\Controllers\Api\BidonController;
 use App\Http\Controllers\Api\VehicleCatalogoController;
 use App\Http\Controllers\Api\VehicleDocumentoController;
 use App\Http\Controllers\Api\VehicleChecklistController;
@@ -320,10 +321,14 @@ Route::middleware(['auth:sanctum', 'cors'])->group(function () {
     Route::post('vacationDays/auth', [VacationDayController::class, 'myIndex']);
     Route::post('vacationDay/storeOnly', [VacationDayController::class, 'storeOnly']);
     Route::get('vacationDay/forms/{year}', [VacationDayController::class, 'getforms']);
+    Route::get('vacationDay/reportOptions', [VacationDayController::class, 'getReportOptions']);
     Route::get('vacationDay/on/{vacationDay}', [VacationDayController::class, 'setValidatedOn']);
     Route::get('vacationDay/off/{vacationDay}', [VacationDayController::class, 'setValidatedOff']);
     Route::post('vacationDay/calendar/{date}', [VacationDayController::class, 'getVacationCalendar']);
     Route::post('vacationDay/report', [VacationDayController::class, 'getReport']);
+    Route::post('vacationDay/reportFlexible', [VacationDayController::class, 'getReportFlexible']);
+    Route::post('vacationDay/reportFlexible/xlsx', [VacationDayController::class, 'exportReportFlexibleXlsx']);
+    Route::post('vacationDay/reportFlexible/pdf', [VacationDayController::class, 'exportReportFlexiblePdf']);
     Route::post('vacationDay/employeeReport', [VacationDayController::class, 'getEmployeeReport']);
     Route::post('vacationDay/employeeReportPdf', [VacationDayController::class, 'getEmployeeReportPdf']);
     Route::post('vacationDay/reportPDF', [VacationDayController::class, 'exportReport']);
@@ -429,6 +434,11 @@ Route::middleware(['auth:sanctum', 'cors'])->group(function () {
 
     Route::apiResource('vehicle', VehicleController::class);
 
+    //--------------------Bidones--------------------
+    Route::post('bidones', [BidonController::class, 'index']);
+    Route::get('bidon/forms', [BidonController::class, 'getforms']);
+    Route::apiResource('bidon', BidonController::class);
+
     //--------------------EmpleadosContact--------------------
     Route::post('empleadosContacts', [EmpleadosContactController::class, 'index']);
     Route::get('empleadosContact/forms', [EmpleadosContactController::class, 'getforms']);
@@ -487,6 +497,11 @@ Route::middleware(['auth:sanctum', 'cors'])->group(function () {
     //--------------------OC Service Gasolina--------------------
     Route::post('gasolinas', [OCGasolinaVehicleController::class, 'index']);
     Route::post('gasolinas/auth', [OCGasolinaVehicleController::class, 'myIndex']);
+    Route::post('gasolinas/notificados', [OCGasolinaVehicleController::class, 'notificadosIndex']);
+    Route::post('gasolina/{id}/vobo-notificado', [OCGasolinaVehicleController::class, 'registrarVoboNotificado']);
+    Route::get('gasolina/{id}/modificaciones', [OCGasolinaVehicleController::class, 'getModificaciones']);
+    Route::post('gasolina/{id}/modificaciones', [OCGasolinaVehicleController::class, 'solicitarModificacion']);
+    Route::post('gasolina/modificaciones/{modificacionId}/autorizar', [OCGasolinaVehicleController::class, 'autorizarModificacion']);
     Route::get('gasolina/forms', [OCGasolinaVehicleController::class, 'getforms']);
     Route::post('gasolina/export-excel', [OCGasolinaVehicleController::class, 'exportExcel']);
     Route::get('gasolina/automatica', [OCGasolinaVehicleController::class, 'getAutomaticas']);
@@ -497,6 +512,8 @@ Route::middleware(['auth:sanctum', 'cors'])->group(function () {
     Route::post('gasolina/dispersar-masivo', [OCGasolinaVehicleController::class, 'dispersarMasivo']);
     Route::post('gasolina/{id}/dispersada', [OCGasolinaVehicleController::class, 'marcarDispersada']);
     Route::post('gasolina/marcarDispersada/{id}', [OCGasolinaVehicleController::class, 'marcarDispersada']);
+    Route::post('gasolina/{id}/cancelar', [OCGasolinaVehicleController::class, 'cancelarSolicitud']);
+    Route::post('gasolina/{id}/evidencia', [OCGasolinaVehicleController::class, 'actualizarEvidencia']);
     Route::apiResource('gasolina', OCGasolinaVehicleController::class);
 
 

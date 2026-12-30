@@ -36,7 +36,9 @@ class OCGasolinaVehicleRequest extends FormRequest
     {
         $gasolinaParam = $this->route('gasolina') ?? $this->route('service') ?? $this->route('id');
         $ignoreId = is_object($gasolinaParam) ? $gasolinaParam->id : $gasolinaParam;
-        $vehicleId = $this->input('vehicle_id');
+        $tipoDestino = $this->input('tipo_destino', 'vehiculo') ?: 'vehiculo';
+        $isBidon = $tipoDestino === 'bidon';
+        $vehicleId = $isBidon ? null : $this->input('vehicle_id');
 
         $ultimoKm = 0;
         if (!empty($vehicleId)) {
@@ -64,10 +66,68 @@ class OCGasolinaVehicleRequest extends FormRequest
                 ->value('foto_km_url');
         }
         $removeFotoKm = filter_var($this->input('remove_foto_km', false), FILTER_VALIDATE_BOOLEAN);
+        $hasFotoKm = !empty($this->file('foto_km')) || !empty($this->input('foto_km')) || (!empty($existingFotoKmUrl) && !$removeFotoKm);
+        $kmInput = $this->input('km_evento');
+        $hasKmEvento = $kmInput !== null && $kmInput !== '';
+        $missingEvidence = !$isBidon && (!$hasFotoKm || !$hasKmEvento);
+
+        $noAutorizadoId = DB::table('estatus')
+            ->where('tipo_estatus', 'servicio-unidad')
+            ->where('nombre', 'No Autorizado')
+            ->value('id');
 
         return [
-            'vehicle_id' => ['required', 'integer', 'exists:vehicles,id'],
+            'tipo_destino' => ['nullable', 'string', Rule::in(['vehiculo', 'bidon'])],
+            'ot' => [$isBidon ? 'required' : 'nullable', 'string', 'max:255'],
+            'n_eco' => [$isBidon ? 'required' : 'nullable', 'string', 'max:255'],
+            'bidon_id' => $isBidon
+                ? ['required', 'integer', 'exists:bidones,id']
+                : ['nullable', 'integer', 'exists:bidones,id'],
+            'tipo_combustible_id' => ['required', 'integer', 'exists:tipo_combustible,id'],
+            'vehicle_id' => $isBidon
+                ? ['nullable']
+                : [
+                    'required',
+                    'integer',
+                    'exists:vehicles,id',
+                    function ($attribute, $value, $fail) use ($ignoreId, $noAutorizadoId) {
+                        if (!empty($ignoreId) || empty($value)) {
+                            return;
+                        }
+
+                        $pendingQuery = DB::table('vehicles_dispersion_gasolina')
+                            ->where('vehicle_id', (int) $value)
+                            ->where('evidencia_pendiente', true)
+                            ->where(function ($q) {
+                                $q->where('is_automatica', false)
+                                    ->orWhereNull('is_automatica');
+                            });
+
+                        if (!empty($noAutorizadoId)) {
+                            $pendingQuery->where(function ($q) use ($noAutorizadoId) {
+                                $q->where('estatus_id', '!=', (int) $noAutorizadoId)
+                                    ->orWhereNull('estatus_id');
+                            });
+                        }
+
+                        $pending = $pendingQuery->orderByDesc('id')->first(['id', 'km_evento', 'foto_km_url']);
+                        if ($pending) {
+                            $faltantes = [];
+                            if ($pending->km_evento === null) {
+                                $faltantes[] = 'kilometraje';
+                            }
+                            if (empty($pending->foto_km_url)) {
+                                $faltantes[] = 'foto del odómetro';
+                            }
+                            $detalle = !empty($faltantes) ? implode(' y ', $faltantes) : 'evidencia';
+                            $fail("No se puede registrar otra solicitud para este vehículo porque la solicitud anterior (#{$pending->id}) tiene pendiente: {$detalle}. Completa primero esa evidencia.");
+                        }
+                    },
+                ],
             'solicitado_por' => ['nullable', 'integer', 'exists:empleados,id'],
+            'usuario_final_id' => $isBidon
+                ? ['nullable']
+                : ['required', 'integer', 'exists:empleados,id'],
             'cargos' => [
                 'required',
                 'array',
@@ -151,27 +211,26 @@ class OCGasolinaVehicleRequest extends FormRequest
             'cargos.*.porcentaje' => ['required', 'numeric', 'gt:0', 'max:100'],
             'lts_solicitados' => ['required', 'integer', 'min:1'],
             'lts_dispersados' => ['nullable', 'integer', 'min:0'],
-            'km_evento' => [
-                'required',
-                'numeric',
-                'min:0',
-                function ($attribute, $value, $fail) use ($ultimoKm) {
-                    if ($value !== null && $value !== '' && $ultimoKm > 0 && (int) $value < $ultimoKm) {
-                        $fail(
-                            'El kilometraje ingresado (' . number_format((int) $value) . ' km) no puede ser menor al último kilometraje registrado de la unidad (' . number_format($ultimoKm) . ' km).'
-                        );
-                    }
-                },
-            ],
+            'km_evento' => $isBidon
+                ? ['nullable']
+                : [
+                    'nullable',
+                    'numeric',
+                    'min:0',
+                    function ($attribute, $value, $fail) use ($ultimoKm) {
+                        if ($value !== null && $value !== '' && $ultimoKm > 0 && (int) $value < $ultimoKm) {
+                            $fail(
+                                'El kilometraje ingresado (' . number_format((int) $value) . ' km) no puede ser menor al último kilometraje registrado de la unidad (' . number_format($ultimoKm) . ' km).'
+                            );
+                        }
+                    },
+                ],
             'fecha_requerida' => ['required', 'date'],
-            'recorrido_url' => ['nullable', 'string', 'url'],
-            'foto_km' => [
-                Rule::requiredIf(fn() => empty($ignoreId) || empty($existingFotoKmUrl) || $removeFotoKm),
-                'nullable',
-            ],
+            'recorrido_url' => $isBidon ? ['nullable'] : ['nullable', 'string', 'url'],
+            'foto_km' => ['nullable'],
             'remove_foto_km' => ['nullable', 'boolean'],
             'notas' => [
-                Rule::requiredIf(fn() => is_array($this->input('manual_notificados_ids')) && count(array_filter($this->input('manual_notificados_ids'))) > 0),
+                Rule::requiredIf(fn() => $missingEvidence || (is_array($this->input('manual_notificados_ids')) && count(array_filter($this->input('manual_notificados_ids'))) > 0)),
                 'nullable',
                 'string',
             ],
@@ -186,9 +245,22 @@ class OCGasolinaVehicleRequest extends FormRequest
     public function messages()
     {
         return [
+            'tipo_destino.in' => 'El tipo de destino debe ser vehículo o bidón',
+            'bidon_id.required' => 'El bidón es obligatorio',
+            'bidon_id.exists' => 'El bidón seleccionado no existe',
+            'tipo_combustible_id.required' => 'El tipo de combustible es obligatorio',
+            'tipo_combustible_id.exists' => 'El tipo de combustible seleccionado no existe',
             'vehicle_id.required' => 'La unidad / vehículo es obligatoria',
             'vehicle_id.exists' => 'La unidad seleccionada no existe',
             'solicitado_por.exists' => 'El empleado solicitante seleccionado no existe',
+            'usuario_final_id.required' => 'El usuario final es obligatorio',
+            'usuario_final_id.exists' => 'El usuario final seleccionado no existe',
+            'ot.required' => 'La OT es obligatoria para dispersiones a bidón',
+            'ot.string' => 'La OT debe ser un texto válido',
+            'ot.max' => 'La OT no puede exceder 255 caracteres',
+            'n_eco.required' => 'El N° Económico es obligatorio para dispersiones a bidón',
+            'n_eco.string' => 'El N° Económico debe ser un texto válido',
+            'n_eco.max' => 'El N° Económico no puede exceder 255 caracteres',
             'cargos.required' => 'Debe agregar al menos un cargo (sucursal y departamento)',
             'cargos.array' => 'El formato de los cargos no es válido',
             'cargos.min' => 'Debe agregar al menos un cargo (sucursal y departamento)',
@@ -213,7 +285,7 @@ class OCGasolinaVehicleRequest extends FormRequest
             'recorrido_url.required' => 'La URL del recorrido en Google Maps es obligatoria',
             'recorrido_url.url' => 'Ingrese una URL válida para el recorrido de Google Maps (ej. https://maps.app.goo.gl/...)',
             'foto_km.required' => 'La foto del kilometraje real es obligatoria',
-            'notas.required' => 'Debe ingresar una nota o comentario cuando selecciona empleados a notificar',
+            'notas.required' => 'Debe ingresar una nota o comentario cuando no se adjunta foto del odómetro/kilometraje o cuando selecciona empleados a notificar',
         ];
     }
 

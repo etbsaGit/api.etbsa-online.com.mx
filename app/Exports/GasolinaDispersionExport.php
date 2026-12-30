@@ -87,15 +87,25 @@ class GasolinaDispersionExport
                 ? Carbon::parse($item->created_at)->format('d/m/Y h:i A')
                 : '-';
 
-            $placas = $item->vehicle?->placas ?? 'S/P';
-            $nombreUnidad = $item->vehicle?->nombre_unidad ?? '';
-            $serie = $item->vehicle?->serie ?? '';
-            $unidadPartes = array_filter([
-                $placas,
-                $nombreUnidad && $nombreUnidad !== 'Unidad' ? "({$nombreUnidad})" : '',
-                $serie ? "- {$serie}" : '',
-            ]);
-            $unidadLabel = implode(' ', $unidadPartes);
+            if ($item->tipo_destino === 'bidon') {
+                $bidonPartes = array_filter([
+                    'BIDÓN:',
+                    $item->bidon?->bidon ?? 'Sin bidón',
+                    $item->bidon?->etiqueta ? "({$item->bidon->etiqueta})" : '',
+                    $item->bidon?->edenred_id ? "- Edenred: {$item->bidon->edenred_id}" : '',
+                ]);
+                $unidadLabel = implode(' ', $bidonPartes);
+            } else {
+                $placas = $item->vehicle?->placas ?? 'S/P';
+                $nombreUnidad = $item->vehicle?->nombre_unidad ?? '';
+                $serie = $item->vehicle?->serie ?? '';
+                $unidadPartes = array_filter([
+                    $placas,
+                    $nombreUnidad && $nombreUnidad !== 'Unidad' ? "({$nombreUnidad})" : '',
+                    $serie ? "- {$serie}" : '',
+                ]);
+                $unidadLabel = implode(' ', $unidadPartes);
+            }
 
             $solicitante = $item->solicitante?->nombreCompleto
                 ?? ($item->solicitante ? trim($item->solicitante->nombre . ' ' . $item->solicitante->apellido_paterno . ' ' . $item->solicitante->apellido_materno) : null)

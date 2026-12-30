@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use Barryvdh\DomPDF\Facade\Pdf as DomPdf;
 use PDF;
 use Carbon\Carbon;
 use App\Models\Puesto;
@@ -17,12 +18,14 @@ use App\Mail\VacationStoreMailable;
 use App\Mail\VacationUpdateMailable;
 use App\Mail\VacationDeleteMailable;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Exports\EmployeeVacationExport;
 use App\Http\Controllers\ApiController;
 use App\Http\Requests\VacationDay\VacationDayRequest;
 use App\Exports\EmployeeVacationExportXls;
+use App\Exports\FlexibleVacationExport;
 use App\Services\NotificationService;
 
 class VacationDayController extends ApiController
@@ -228,6 +231,53 @@ class VacationDayController extends ApiController
         ];
 
         return $this->respond($data);
+    }
+
+    public function getReportOptions()
+    {
+        $sucursales = DB::table((new Sucursal())->getTable())
+            ->select('id', 'nombre')
+            ->orderBy('nombre')
+            ->get();
+
+        $departamentos = DB::table((new Departamento())->getTable())
+            ->select('id', 'nombre')
+            ->orderBy('nombre')
+            ->get();
+
+        $empleados = DB::table((new Empleado())->getTable())
+            ->where('estatus_id', 5)
+            ->select(
+                'id',
+                'nombre',
+                'segundo_nombre',
+                'apellido_paterno',
+                'apellido_materno',
+                'sucursal_id',
+                'departamento_id'
+            )
+            ->orderBy('apellido_paterno')
+            ->orderBy('apellido_materno')
+            ->orderBy('nombre')
+            ->get()
+            ->map(function ($emp) {
+                $nombres = trim(implode(' ', array_filter([$emp->nombre, $emp->segundo_nombre])));
+                $apellidos = trim(implode(' ', array_filter([$emp->apellido_paterno, $emp->apellido_materno])));
+
+                return [
+                    'id' => $emp->id,
+                    'nombreCompleto' => trim("$nombres $apellidos"),
+                    'apellidoCompleto' => trim("$apellidos $nombres"),
+                    'sucursal_id' => $emp->sucursal_id,
+                    'departamento_id' => $emp->departamento_id,
+                ];
+            });
+
+        return $this->respond([
+            'sucursales' => $sucursales,
+            'departamentos' => $departamentos,
+            'empleados' => $empleados,
+        ]);
     }
 
     private function getAllSubordinates($employee)
@@ -971,5 +1021,197 @@ class VacationDayController extends ApiController
             new EmployeeVacationExportXls($data),
             'reporte_vacaciones.xlsx'
         );
+    }
+
+    private function buildFlexibleReportData(Request $request)
+    {
+        $start = $request->filled('start') ? Carbon::parse($request->start)->startOfDay() : null;
+        $end = $request->filled('end') ? Carbon::parse($request->end)->startOfDay() : null;
+        $sucursal_id = $request->sucursal_id;
+        $departamento_id = $request->departamento_id;
+        $empleado_id = $request->empleado_id;
+
+        if ($start && $end && $start->gt($end)) {
+            return [
+                'error' => 'La fecha de inicio no puede ser posterior a la fecha de término.',
+                'status' => 422,
+            ];
+        }
+
+        $festivos = Festivo::pluck('fecha')
+            ->map(fn($date) => Carbon::parse($date)->toDateString())
+            ->toArray();
+
+        $vacationScope = function ($query) use ($start, $end) {
+            $query->where('validated', 1);
+
+            if ($start && $end) {
+                $query->whereDate('fecha_inicio', '<=', $end->toDateString())
+                    ->whereDate('fecha_termino', '>=', $start->toDateString());
+            } elseif ($start) {
+                $query->whereDate('fecha_termino', '>=', $start->toDateString());
+            } elseif ($end) {
+                $query->whereDate('fecha_inicio', '<=', $end->toDateString());
+            }
+        };
+
+        $employees = Empleado::query()
+            ->when($sucursal_id, fn($q) => $q->where('sucursal_id', $sucursal_id))
+            ->when($departamento_id, fn($q) => $q->where('departamento_id', $departamento_id))
+            ->when($empleado_id, fn($q) => $q->where('id', $empleado_id))
+            ->whereHas('vacationDays', $vacationScope)
+            ->with([
+                'sucursal',
+                'departamento',
+                'vacationDays' => function ($query) use ($vacationScope) {
+                    $vacationScope($query);
+                    $query->select('empleado_id', 'fecha_inicio', 'fecha_termino')
+                        ->orderBy('fecha_inicio', 'asc');
+                },
+            ])
+            ->orderBy('apellido_paterno')
+            ->orderBy('apellido_materno')
+            ->orderBy('nombre')
+            ->get();
+
+        $employees = $employees->map(function ($employee) use ($start, $end, $festivos) {
+            $vacationDays = [];
+
+            foreach ($employee->vacationDays as $vacation) {
+                $periodStart = Carbon::parse($vacation->fecha_inicio)->startOfDay();
+                $periodEnd = Carbon::parse($vacation->fecha_termino)->startOfDay();
+
+                if (($end && $periodStart->gt($end)) || ($start && $periodEnd->lt($start))) {
+                    continue;
+                }
+
+                $currentDate = $start && $periodStart->lt($start) ? $start->copy() : $periodStart->copy();
+                $finalDate = $end && $periodEnd->gt($end) ? $end->copy() : $periodEnd->copy();
+
+                while ($currentDate->lte($finalDate)) {
+                    if (
+                        !in_array($currentDate->toDateString(), $festivos, true) &&
+                        $currentDate->dayOfWeek !== Carbon::SUNDAY
+                    ) {
+                        $vacationDays[] = $currentDate->toDateString();
+                    }
+                    $currentDate->addDay();
+                }
+            }
+
+            $uniqueDays = collect($vacationDays)->unique()->sort()->values()->all();
+            $employee->vacationDetails = $uniqueDays;
+            $employee->dias_tomados = count($uniqueDays);
+
+            return $employee;
+        })
+            ->filter(fn($employee) => $employee->dias_tomados > 0)
+            ->values();
+
+        if ($start && $end) {
+            $periodo = $start->format('d/m/Y') . ' al ' . $end->format('d/m/Y');
+        } elseif ($start) {
+            $periodo = 'Desde ' . $start->format('d/m/Y');
+        } elseif ($end) {
+            $periodo = 'Hasta ' . $end->format('d/m/Y');
+        } else {
+            $periodo = 'Todo el historial';
+        }
+
+        $meta = [
+            'periodo' => $periodo,
+            'sucursal' => $sucursal_id ? (Sucursal::find($sucursal_id)?->nombre ?? 'N/A') : 'Todas',
+            'departamento' => $departamento_id ? (Departamento::find($departamento_id)?->nombre ?? 'N/A') : 'Todos',
+            'empleado' => $empleado_id ? (Empleado::find($empleado_id)?->nombreCompleto ?? 'N/A') : 'Todos',
+            'total_empleados' => $employees->count(),
+            'total_dias' => $employees->sum('dias_tomados'),
+        ];
+
+        return [
+            'employees' => $employees,
+            'meta' => $meta,
+        ];
+    }
+
+    public function getReportFlexible(Request $request)
+    {
+        $result = $this->buildFlexibleReportData($request);
+
+        if (isset($result['error'])) {
+            return response()->json(['message' => $result['error']], $result['status']);
+        }
+
+        return $this->respond($result['employees']);
+    }
+
+    public function exportReportFlexibleXlsx(Request $request)
+    {
+        $result = $this->buildFlexibleReportData($request);
+
+        if (isset($result['error'])) {
+            return response()->json(['message' => $result['error']], $result['status']);
+        }
+
+        if ($result['employees']->isEmpty()) {
+            return response()->json([
+                'message' => 'No hay datos para exportar con los filtros seleccionados.',
+            ], 404);
+        }
+
+        $fileName = 'reporte_vacaciones_' . now()->format('Ymd_His') . '.xlsx';
+
+        return Excel::download(
+            new FlexibleVacationExport($result['employees'], $result['meta']),
+            $fileName
+        );
+    }
+
+    public function exportReportFlexiblePdf(Request $request)
+    {
+        try {
+            @ini_set('memory_limit', '512M');
+            @set_time_limit(120);
+
+            $result = $this->buildFlexibleReportData($request);
+
+            if (isset($result['error'])) {
+                return response()->json(['message' => $result['error']], $result['status']);
+            }
+
+            if ($result['employees']->isEmpty()) {
+                return response()->json([
+                    'message' => 'No hay datos para exportar con los filtros seleccionados.',
+                ], 404);
+            }
+
+            $logo1 = null;
+            $logo2 = null;
+            if (extension_loaded('gd')) {
+                $logo1Path = public_path('/images/logo40.png');
+                $logo2Path = public_path('/images/logo.png');
+                $logo1 = file_exists($logo1Path) ? base64_encode(file_get_contents($logo1Path)) : null;
+                $logo2 = file_exists($logo2Path) ? base64_encode(file_get_contents($logo2Path)) : null;
+            }
+
+            $pdf = DomPdf::loadView('pdf.vacations.reportVacationsFlexible', [
+                'employees' => $result['employees'],
+                'meta' => $result['meta'],
+                'logo1' => $logo1,
+                'logo2' => $logo2,
+                'generatedAt' => now()->format('d/m/Y H:i'),
+            ])->setPaper('letter', 'landscape')->setOptions([
+                'isRemoteEnabled' => false,
+                'isHtml5ParserEnabled' => true,
+            ]);
+
+            return $this->respond([
+                'file_name' => 'reporte_vacaciones.pdf',
+                'file_base64' => base64_encode($pdf->output()),
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Error al generar el PDF: ' . $e->getMessage(),
+            ], 500);
+        }
     }
 }

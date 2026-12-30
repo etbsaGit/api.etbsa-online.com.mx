@@ -119,7 +119,12 @@ class Empleado extends Model
 
     public function getNombreCompletoAttribute()
     {
-        return $this->nombre . ' ' . $this->segundo_nombre . ' ' . $this->apellido_paterno . ' ' . $this->apellido_materno;
+        return implode(' ', array_filter([
+            trim((string) $this->nombre),
+            trim((string) $this->segundo_nombre),
+            trim((string) $this->apellido_paterno),
+            trim((string) $this->apellido_materno),
+        ], fn($part) => $part !== ''));
     }
 
     public function getApellidoCompletoAttribute()
@@ -585,8 +590,9 @@ class Empleado extends Model
         return $diferencia;
     }
 
-    public function tracking(){
-        return $this->hasMany(Tracking::class,'vendedor_id');
+    public function tracking()
+    {
+        return $this->hasMany(Tracking::class, 'vendedor_id');
     }
 
     // ---------------------------------scope---------------------------------------------------------

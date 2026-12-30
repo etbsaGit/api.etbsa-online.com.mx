@@ -18,6 +18,7 @@ use App\Models\VehicleHistorialPlacas;
 use App\Models\VehiclesMarcas;
 use App\Models\VehiclesModelos;
 use App\Models\VehiclesTipos;
+use App\Models\TipoCombustible;
 use App\Models\VehiclesOrdenesServicio;
 use App\Models\VehiclesDetallesServicio;
 use App\Models\VehiclesServiciosCat;
@@ -101,6 +102,7 @@ class VehicleController extends ApiController
             'marca',
             'modelo',
             'tipo',
+            'tipoCombustible',
             'documentosVigentes.registrador:id,name,email',
             'documentosVigentes.registrador.empleado:id,user_id,nombre,segundo_nombre,apellido_paterno,apellido_materno',
         ])->paginate(10);
@@ -161,6 +163,7 @@ class VehicleController extends ApiController
                 'marca',
                 'modelo',
                 'tipo',
+                'tipoCombustible',
                 'documentosVigentes.registrador:id,name,email',
                 'documentosVigentes.registrador.empleado:id,user_id,nombre,segundo_nombre,apellido_paterno,apellido_materno',
                 'checklist' => function ($q) use ($currentQuarter, $currentYear) {
@@ -249,6 +252,7 @@ class VehicleController extends ApiController
             'marca',
             'modelo',
             'tipo',
+            'tipoCombustible',
             'responsable:id,nombre,segundo_nombre,apellido_paterno,apellido_materno,vehicle_id',
             'empleados:empleados.id,empleados.nombre,empleados.segundo_nombre,empleados.apellido_paterno,empleados.apellido_materno,empleados.vehicle_id',
             'historialPlacas',
@@ -316,6 +320,7 @@ class VehicleController extends ApiController
             'marcas' => VehiclesMarcas::orderBy('nombre')->get(),
             'modelos' => VehiclesModelos::orderBy('nombre')->get(),
             'tipos' => VehiclesTipos::orderBy('nombre')->get(),
+            'tipos_combustible' => TipoCombustible::orderBy('nombre')->get(),
         ];
         return $this->respond($data);
     }
@@ -389,6 +394,7 @@ class VehicleController extends ApiController
             'marca',
             'modelo',
             'tipo',
+            'tipoCombustible',
             'empleados:empleados.id,empleados.nombre,empleados.segundo_nombre,empleados.apellido_paterno,empleados.apellido_materno,empleados.vehicle_id',
             'historialPlacas',
             'ordenesServicio.proveedor',
@@ -432,6 +438,7 @@ class VehicleController extends ApiController
             'marca:id,nombre',
             'modelo:id,nombre',
             'tipo:id,nombre',
+            'tipoCombustible:id,nombre',
             'estatus:id,nombre,color',
             'responsable:id,nombre,segundo_nombre,apellido_paterno,apellido_materno,vehicle_id',
             'empleados:empleados.id,empleados.nombre,empleados.segundo_nombre,empleados.apellido_paterno,empleados.apellido_materno,empleados.vehicle_id',
@@ -526,6 +533,7 @@ class VehicleController extends ApiController
                 'marcas' => VehiclesMarcas::orderBy('nombre')->get(),
                 'modelos' => VehiclesModelos::orderBy('nombre')->get(),
                 'tipos' => VehiclesTipos::orderBy('nombre')->get(),
+                'tipos_combustible' => TipoCombustible::orderBy('nombre')->get(),
                 'empleados' => $empleados,
                 'proveedores' => Proveedores::orderBy('razon_social')->get(),
                 'tipos_servicio' => VehiclesTipoServicio::with('servicios')

@@ -15,6 +15,9 @@
 
     $ultimaBitacora = $orden->bitacora ? $orden->bitacora->sortByDesc('id')->first() : null;
     $comentarioBitacora = optional($ultimaBitacora)->comentarios;
+    $isBidon = ($orden->tipo_destino ?? 'vehiculo') === 'bidon'
+        || (empty($orden->vehicle_id) && !empty($orden->bidon_id));
+    $tipoCombustible = $orden->tipoCombustible?->nombre ?? 'No especificado';
 @endphp
 <body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f6f9; color: #333333;">
     <table width="100%" cellpadding="0" cellspacing="0" style="background-color: #f4f6f9; padding: 24px 0;">
@@ -93,7 +96,7 @@
                                         </td>
                                     </tr>
                                 @endif
-                                @if($orden->recorrido_url)
+                                @if(!$isBidon && $orden->recorrido_url)
                                     <tr>
                                         <td style="border-bottom: 1px solid #e0e0e0;"><strong>Recorrido (Google Maps):</strong></td>
                                         <td style="border-bottom: 1px solid #e0e0e0;">
@@ -103,22 +106,47 @@
                                         </td>
                                     </tr>
                                 @endif
-                                <tr style="background-color: #f8fafc;">
-                                    <td style="border-bottom: 1px solid #e0e0e0;"><strong>Unidad / Vehículo:</strong></td>
-                                    <td style="border-bottom: 1px solid #e0e0e0;">
-                                        <strong>{{ optional($orden->vehicle)->placas ?? 'S/P' }}</strong>
-                                        @if(optional($orden->vehicle)->serie)
-                                            (Serie: {{ $orden->vehicle->serie }})
-                                        @endif
-                                        @if(optional($orden->vehicle)->nombre_unidad)
-                                            - {{ $orden->vehicle->nombre_unidad }}
-                                        @endif
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td style="border-bottom: 1px solid #e0e0e0;"><strong>Kilometraje Registrado:</strong></td>
-                                    <td style="border-bottom: 1px solid #e0e0e0;">{{ number_format((int) $orden->km_evento) }} km</td>
-                                </tr>
+                                @if($isBidon)
+                                    <tr style="background-color: #f8fafc;">
+                                        <td style="border-bottom: 1px solid #e0e0e0;"><strong>Bidón:</strong></td>
+                                        <td style="border-bottom: 1px solid #e0e0e0;">
+                                            <strong>{{ optional($orden->bidon)->bidon ?? 'Sin bidón' }}</strong>
+                                            @if(optional($orden->bidon)->etiqueta)
+                                                ({{ $orden->bidon->etiqueta }})
+                                            @endif
+                                            @if(optional($orden->bidon)->edenred_id)
+                                                - Edenred: {{ $orden->bidon->edenred_id }}
+                                            @endif
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td style="border-bottom: 1px solid #e0e0e0;"><strong>Tipo de Combustible:</strong></td>
+                                        <td style="border-bottom: 1px solid #e0e0e0;">{{ $tipoCombustible }}</td>
+                                    </tr>
+                                    <tr style="background-color: #f8fafc;">
+                                        <td style="border-bottom: 1px solid #e0e0e0;"><strong>OT / N° Económico:</strong></td>
+                                        <td style="border-bottom: 1px solid #e0e0e0;">
+                                            OT: {{ $orden->ot ?: 'N/A' }} &bull; N° Eco: {{ $orden->n_eco ?: 'N/A' }}
+                                        </td>
+                                    </tr>
+                                @else
+                                    <tr style="background-color: #f8fafc;">
+                                        <td style="border-bottom: 1px solid #e0e0e0;"><strong>Unidad / Vehículo:</strong></td>
+                                        <td style="border-bottom: 1px solid #e0e0e0;">
+                                            <strong>{{ optional($orden->vehicle)->placas ?? 'S/P' }}</strong>
+                                            @if(optional($orden->vehicle)->serie)
+                                                (Serie: {{ $orden->vehicle->serie }})
+                                            @endif
+                                            @if(optional($orden->vehicle)->nombre_unidad)
+                                                - {{ $orden->vehicle->nombre_unidad }}
+                                            @endif
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td style="border-bottom: 1px solid #e0e0e0;"><strong>Kilometraje Registrado:</strong></td>
+                                        <td style="border-bottom: 1px solid #e0e0e0;">{{ number_format((int) $orden->km_evento) }} km</td>
+                                    </tr>
+                                @endif
                                 <tr style="background-color: #f8fafc;">
                                     <td style="border-bottom: 1px solid #e0e0e0;"><strong>Litros Solicitados:</strong></td>
                                     <td style="border-bottom: 1px solid #e0e0e0;">{{ number_format((int) $orden->lts_solicitados) }} Lts</td>

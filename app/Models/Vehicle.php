@@ -25,7 +25,8 @@ class Vehicle extends Model
         'tipo_id',
         'version',
         'anio',
-        'edenred_id'
+        'edenred_id',
+        'tipo_combustible_id',
     ];
 
     protected $appends = ['nombre_unidad'];
@@ -74,6 +75,9 @@ class Vehicle extends Model
                     })
                     ->orWhereHas('tipo', function ($qTipo) use ($search) {
                         $qTipo->where('nombre', 'LIKE', '%' . $search . '%');
+                    })
+                    ->orWhereHas('tipoCombustible', function ($qComb) use ($search) {
+                        $qComb->where('nombre', 'LIKE', '%' . $search . '%');
                     });
             });
             unset($filters['search']);
@@ -201,6 +205,11 @@ class Vehicle extends Model
     public function tipo()
     {
         return $this->belongsTo(VehiclesTipos::class, 'tipo_id', 'id');
+    }
+
+    public function tipoCombustible()
+    {
+        return $this->belongsTo(TipoCombustible::class, 'tipo_combustible_id', 'id');
     }
 
     public function documentos()

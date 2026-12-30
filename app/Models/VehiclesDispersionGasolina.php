@@ -14,22 +14,31 @@ class VehiclesDispersionGasolina extends Model
     protected $table = 'vehicles_dispersion_gasolina';
 
     protected $fillable = [
+        'tipo_destino',
+        'ot',
+        'n_eco',
         'vehicle_id',
+        'bidon_id',
+        'tipo_combustible_id',
         'solicitado_por',
         'registrado_por',
+        'usuario_final_id',
         'lts_solicitados',
         'lts_dispersados',
         'km_evento',
         'foto_km_url',
+        'evidencia_pendiente',
         'fecha_requerida',
         'recorrido_url',
         'notas',
         'estatus_id',
         'is_automatica',
+        'ticket_url',
     ];
 
     protected $casts = [
         'is_automatica' => 'boolean',
+        'evidencia_pendiente' => 'boolean',
         'lts_solicitados' => 'integer',
         'lts_dispersados' => 'integer',
         'km_evento' => 'integer',
@@ -42,6 +51,16 @@ class VehiclesDispersionGasolina extends Model
         return $this->belongsTo(Vehicle::class, 'vehicle_id');
     }
 
+    public function bidon()
+    {
+        return $this->belongsTo(Bidon::class, 'bidon_id');
+    }
+
+    public function tipoCombustible()
+    {
+        return $this->belongsTo(TipoCombustible::class, 'tipo_combustible_id', 'id');
+    }
+
     public function solicitante()
     {
         return $this->belongsTo(Empleado::class, 'solicitado_por');
@@ -50,6 +69,11 @@ class VehiclesDispersionGasolina extends Model
     public function registrador()
     {
         return $this->belongsTo(User::class, 'registrado_por');
+    }
+
+    public function usuarioFinal()
+    {
+        return $this->belongsTo(Empleado::class, 'usuario_final_id');
     }
 
     public function estatus()
@@ -74,6 +98,13 @@ class VehiclesDispersionGasolina extends Model
         return $this->hasMany(VehiclesDispersionCargos::class, 'dispersion_id')
             ->with(['sucursalCargo', 'deptoCargo']);
     }
+    public function modificaciones()
+    {
+        return $this->hasMany(VehiclesDispersionModificaciones::class, 'dispersion_id')
+            ->with(['solicitante', 'autorizador'])
+            ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc');
+    }
 
     // -Scope-
     public function scopeFilter(Builder $query, array $filters)
@@ -83,6 +114,18 @@ class VehiclesDispersionGasolina extends Model
             $query->where(function (Builder $q) use ($search) {
                 $q->where('id', 'LIKE', "%{$search}%");
             });
+        }
+
+        if (!empty($filters['tipo_destino'])) {
+            $query->where('tipo_destino', $filters['tipo_destino']);
+        }
+
+        if (!empty($filters['bidon_id'])) {
+            if (is_array($filters['bidon_id'])) {
+                $query->whereIn('bidon_id', $filters['bidon_id']);
+            } else {
+                $query->where('bidon_id', $filters['bidon_id']);
+            }
         }
 
         if (!empty($filters['vehicle_ids']) && is_array($filters['vehicle_ids'])) {

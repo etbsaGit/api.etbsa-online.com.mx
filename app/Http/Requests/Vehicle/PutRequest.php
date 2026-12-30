@@ -34,6 +34,7 @@ class PutRequest extends FormRequest
             'marca_id' => ['required', 'integer', 'exists:vehicles_marcas,id'],
             'modelo_id' => ['required', 'integer', 'exists:vehicles_modelos,id'],
             'tipo_id' => ['required', 'integer', 'exists:vehicles_tipos,id'],
+            'tipo_combustible_id' => ['nullable', 'integer', 'exists:tipo_combustible,id'],
             'version' => ['nullable', 'string', 'max:255'],
             'anio' => ['required', 'integer'],
             'edenred_id' => ['nullable', 'integer', Rule::unique('vehicles', 'edenred_id')->ignore($this->route('vehicle')->id)],
@@ -55,6 +56,7 @@ class PutRequest extends FormRequest
             'marca_id.required' => 'La marca es obligatoria',
             'modelo_id.required' => 'El modelo es obligatorio',
             'tipo_id.required' => 'El tipo de vehículo es obligatorio',
+            'tipo_combustible_id.exists' => 'El tipo de combustible seleccionado no es válido',
             'anio.required' => 'El año es obligatorio',
         ];
     }
